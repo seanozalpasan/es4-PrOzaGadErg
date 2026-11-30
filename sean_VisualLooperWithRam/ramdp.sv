@@ -1,3 +1,4 @@
+// added a comment
 module ramdp #( 
 	parameter WORD_SIZE = 8,
 	parameter N_WORDS = 16,
