@@ -1,0 +1,8 @@
+# Inputs
+set_io -pullup yes record 28
+set_io -pullup yes zero 3
+set_io -pullup yes one 4
+
+# Output
+set_io led0 18
+set_io led1 19
