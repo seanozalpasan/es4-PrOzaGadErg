@@ -1,0 +1,13 @@
+# Inputs
+set_io clk 20
+set_io clkout 12
+
+# Output
+set_io rgb[1] 27
+set_io rgb[2] 32
+set_io rgb[0] 26
+set_io rgb[3] 35
+set_io rgb[4] 31
+set_io rgb[5] 37
+set_io HSYNC 25
+set_io VSYNC 23
