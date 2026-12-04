@@ -1,0 +1,21 @@
+# LED_left[6] corresponds to the left LED segment
+set_io LED_left[6] 37
+set_io LED_left[5] 34
+set_io LED_left[4] 43
+set_io LED_left[3] 36
+set_io LED_left[2] 42
+set_io LED_left[1] 38
+set_io LED_left[0] 28
+
+# LED_right[6] corresponds to the right LED segment
+set_io LED_right[6] 4
+set_io LED_right[5] 3
+set_io LED_right[4] 48
+set_io LED_right[3] 45
+set_io LED_right[2] 47
+set_io LED_right[1] 46
+set_io LED_right[0] 2
+
+# Segment display
+set_io digit_enable[1] 6
+set_io digit_enable[0] 9
