@@ -1,6 +1,5 @@
 # Inputs
 set_io clk 20
-set_io clkout 12
 
 # Output
 set_io rgb[1] 27
