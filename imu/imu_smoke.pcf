@@ -1,0 +1,10 @@
+# Pin map for imu_smoke_top on the Upduino v3.1.
+# Numbers are iCE40UP5K pin numbers, as printed next to the header pins.
+
+set_io clk_12m    35   # jumper wire from the "12M" header pin
+set_io imu_rx      3   # BNO085 SDA (sensor TX in UART-RVC mode)
+set_io imu_rst_n  21   # BNO085 RST (active low)
+
+set_io led_red    41   # onboard RGB LED (driven by SB_RGBA_DRV)
+set_io led_green  39
+set_io led_blue   40

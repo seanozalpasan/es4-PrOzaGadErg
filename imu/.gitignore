@@ -1,0 +1,4 @@
+# apio build output and simulation files
+_build/
+*.vcd
+*.vvp
