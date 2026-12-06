@@ -1,0 +1,16 @@
+# top.pcf
+# this file lists the physical pinouts
+# to the FPGA
+
+set_io clk12 20
+set_io spi_sck 44
+set_io spi_mosi 6
+set_io spi_miso 9
+set_io spi_cs_n 11
+set_io bno_int_n 18
+set_io bno_rst_n 19
+set_io bno_wake_n 13
+
+set_io led_g 39
+set_io led_b 40
+set_io led_r 41
