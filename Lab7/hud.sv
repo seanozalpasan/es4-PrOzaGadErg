@@ -1,109 +1,116 @@
-module hud (
-    input logic [9:0] rowh,
-    input logic [9:0] colh,
-    input logic [5:0] color,
+// HUD color picker: 4 groups of 4x4 color boxes = all 64 colors (RRGGBB).
+//
+// Layout (rowh/colh are raw screen coordinates):
+//   - The picker's top-left corner is at screen (HUD_X0, HUD_Y0).
+//   - Each group is a 4x4 grid of CELL x CELL cells; groups are GROUP_PITCH apart.
+//   - Inside each cell, the color box is (CELL - 2*MARGIN) square, with a
+//     MARGIN on every side. The selected color gets a 1-px white frame on the
+//     cell's outer edge, so the frame wraps around the box without covering it.
+//
+// Why no /, % or *: the original version computed the box with "% 24", "/ 24"
+// and "grid_num * 100". On the iCE40 those turn into long carry chains, and the
+// path from the pixel counters to the RGB pins took ~83 ns, more than two
+// pixel periods (39.7 ns). The pins were still settling when the monitor
+// sampled them, which drew the dark vertical lines through the boxes. Comparing
+// against constants is only a few LUT levels deep.
+//
+// Color index = {group, box_row, box_col}: group picks the 16-color block and
+// row/col pick the color inside it, so the index is a plain concatenation.
+module hud #(
+    parameter int HUD_X0      = 124,  // left edge of the picker (screen column)
+    parameter int HUD_Y0      = 374,  // top edge of the picker (screen row)
+    parameter int CELL        = 24,   // cell pitch (box + margins)
+    parameter int MARGIN      = 2,    // gap between the frame and the box
+    parameter int GROUP_PITCH = 100   // distance from one group to the next
+) (
+    input  logic [9:0] rowh,
+    input  logic [9:0] colh,
+    input  logic [5:0] color,   // currently selected color
     output logic [5:0] rgbh
 );
 
-    logic [5:0] pixel_index;
-    logic [9:0] x_offset;
-    logic [9:0] y_offset;
+    // In-cell offsets fit in 5 bits (requires CELL <= 32). Keeping them narrow
+    // lets the box/frame checks use plain LUTs instead of 10-bit carry chains.
+    localparam logic [4:0] LAST   = 5'(CELL - 1);        // frame position on the far edge
+    localparam logic [4:0] BOX_LO = 5'(MARGIN);          // first box pixel in a cell
+    localparam logic [4:0] BOX_HI = 5'(CELL - MARGIN);   // one past the last box pixel
 
-    logic [9:0] grid_x;
-    logic [9:0] grid_y;
+    // Screen column where cell k of group g starts (k = 4 is the group's right
+    // edge), and screen row where box row k starts (k = 4 is the bottom edge).
+    function automatic logic [9:0] cell_x(int g, int k);
+        cell_x = 10'(HUD_X0 + g * GROUP_PITCH + k * CELL);
+    endfunction
+    function automatic logic [9:0] cell_y(int k);
+        cell_y = 10'(HUD_Y0 + k * CELL);
+    endfunction
 
-    logic [9:0] square_x;
-    logic [9:0] square_y;
+    // Timing: every comparison is colh/rowh against a constant, and all of them
+    // run in parallel. Only one 5-bit subtraction follows. The serial version
+    // (compare -> subtract -> compare -> subtract) was too slow for 25 MHz.
+    //
+    // xg0..xg3[k] = "colh is at or past cell k of group 0..3"; yg[k] likewise for rows.
+    logic [4:0] xg0, xg1, xg2, xg3, yg;
+    for (genvar k = 0; k < 5; k++) begin : g_cmp
+        assign xg0[k] = (colh >= cell_x(0, k));
+        assign xg1[k] = (colh >= cell_x(1, k));
+        assign xg2[k] = (colh >= cell_x(2, k));
+        assign xg3[k] = (colh >= cell_x(3, k));
+        assign yg[k]  = (rowh >= cell_y(k));
+    end
 
-    logic [9:0] grid_num;
+    logic [1:0] group, box_col, box_row;
+    logic [4:0] xg;              // the xg* compares for the group we are in
+    logic [9:0] x_origin;        // screen column where the current cell starts
+    logic [9:0] y_origin;        // screen row where the current cell starts
+    logic [4:0] sx, sy;          // position inside the current cell (0..CELL-1)
+    logic       in_x, in_y;      // inside a group horizontally / inside the picker vertically
+    logic [5:0] index;
+    logic       in_box, on_frame;
 
     always_comb begin
+        // Groups start left to right, so the group is the last one we are past.
+        if      (xg3[0]) begin group = 2'd3; xg = xg3; end
+        else if (xg2[0]) begin group = 2'd2; xg = xg2; end
+        else if (xg1[0]) begin group = 2'd1; xg = xg1; end
+        else             begin group = 2'd0; xg = xg0; end
 
-        // Default output is black
-        rgbh = 6'b000000;
+        // Same idea for the column inside that group, and for the row.
+        if      (xg[3]) box_col = 2'd3;
+        else if (xg[2]) box_col = 2'd2;
+        else if (xg[1]) box_col = 2'd1;
+        else            box_col = 2'd0;
 
-        // Default values
-        pixel_index = 6'b000000;
-        x_offset = 0;
-        y_offset = 0;
+        if      (yg[3]) box_row = 2'd3;
+        else if (yg[2]) box_row = 2'd2;
+        else if (yg[1]) box_row = 2'd1;
+        else            box_row = 2'd0;
 
-        grid_x = 0;
-        grid_y = 0;
+        in_x = xg[0] && !xg[4];      // not left of the picker, not in a gap or past it
+        in_y = yg[0] && !yg[4];
 
-        square_x = 0;
-        square_y = 0;
+        // Where the current cell starts: a lookup among 16 constants (no multiply).
+        x_origin = cell_x(0, 0);
+        for (int i = 0; i < 16; i++)
+            if ({group, box_col} == 4'(i)) x_origin = cell_x(i / 4, i % 4);
+        y_origin = cell_y(0);
+        for (int i = 0; i < 4; i++)
+            if (box_row == 2'(i)) y_origin = cell_y(i);
 
-        grid_num = 0;
+        // Offset inside the cell. It is always 0..CELL-1, so only the low 5 bits matter.
+        sx = colh[4:0] - x_origin[4:0];
+        sy = rowh[4:0] - y_origin[4:0];
 
-        // Check if pixel is inside the HUD display area
-        if ((rowh >= 10'd14 && rowh < 10'd106) &&
-            (colh >= 10'd44 && colh < 10'd436)) begin
+        index    = {group, box_row, box_col};
+        in_box   = (sx >= BOX_LO) && (sx < BOX_HI) && (sy >= BOX_LO) && (sy < BOX_HI);
+        on_frame = (sx == 5'd0) || (sx == LAST) || (sy == 5'd0) || (sy == LAST);
 
-            // Calculate position relative to HUD
-            x_offset = colh - 10'd44;
-            y_offset = rowh - 10'd14;
-
-            // Determine which horizontal grid the pixel belongs to
-            if (x_offset < 10'd92)
-                grid_num = 0;
-            else if (x_offset >= 10'd100 && x_offset < 10'd192)
-                grid_num = 1;
-            else if (x_offset >= 10'd200 && x_offset < 10'd292)
-                grid_num = 2;
-            else if (x_offset >= 10'd300 && x_offset < 10'd392)
-                grid_num = 3;
-
-            // Calculate position within the selected grid
-            grid_x = x_offset - (grid_num * 10'd100);
-            grid_y = y_offset;
-
-            // Determine position within a 20x20 square
-            square_x = grid_x % 10'd24;
-            square_y = grid_y % 10'd24;
-
-            // Check if pixel belongs to one of the 4x4 color squares
-            if ((grid_x < 10'd92) &&
-                (grid_y < 10'd92) &&
-                (square_x < 10'd20) &&
-                (square_y < 10'd20)) begin
-
-                // Calculate color index
-                pixel_index = (grid_num * 6'd16) +
-                              ((grid_y / 10'd24) * 6'd4) +
-                              (grid_x / 10'd24);
-
-                // Selected color has a white border
-                if (pixel_index == color) begin
-
-                    if ((square_x == 0) ||
-                        (square_x == 19) ||
-                        (square_y == 0) ||
-                        (square_y == 19))
-                        rgbh = 6'b111111;
-
-                    else
-                        rgbh = pixel_index;
-
-                end
-
-                // Other colors have black borders
-                else begin
-
-                    if ((square_x == 0) ||
-                        (square_x == 19) ||
-                        (square_y == 0) ||
-                        (square_y == 19))
-                        rgbh = 6'b000000;
-
-                    else
-                        rgbh = pixel_index;
-
-                end
-
-            end
-
+        rgbh = 6'b000000;   // black between boxes and outside the picker
+        if (in_x && in_y) begin
+            if (in_box)
+                rgbh = index;                       // the color box itself, full size
+            else if (on_frame && index == color)
+                rgbh = 6'b111111;                   // white frame around the selected box
         end
-
     end
 
 endmodule

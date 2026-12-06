@@ -13,7 +13,12 @@ module pattern_gen (
     logic [1:0] regionv;
 
     canvas canva(.rowc(row), .colc(col - 10'd80), .rgbc(rgbc));
-    hud hub(.color(color), .rowh(row - 10'd360), .colh(col - 10'd80), .rgbh(rgbh));
+    // The HUD gets raw screen coordinates; its position (canvas left edge 80,
+    // HUD top row 360, plus the picker's own 44/14 inset) goes in as
+    // parameters. Then its comparisons are against constants and nothing has
+    // to subtract an offset first, which keeps the path short enough for 25 MHz.
+    hud #(.HUD_X0(80 + 44), .HUD_Y0(360 + 14))
+        hub(.color(color), .rowh(row), .colh(col), .rgbh(rgbh));
 
 always_comb begin
 
