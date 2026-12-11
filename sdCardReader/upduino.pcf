@@ -1,0 +1,8 @@
+set_io led_g 39
+set_io led_b 40
+set_io led_r 41
+
+//CS 28
+//SCK 38
+// MOSI 2
+//MISO 46
