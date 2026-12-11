@@ -1,0 +1,7 @@
+set_io pinA 6
+set_io pinB 9
+
+set_io out[3] 2
+set_io out[2] 46
+set_io out[1] 47
+set_io out[0] 45
