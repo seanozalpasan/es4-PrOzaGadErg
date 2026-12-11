@@ -1,5 +1,7 @@
 module top (
     input logic clk,
+    input logic enc_a,
+    input logic enc_b,
     output logic [5:0] rgb,
     output logic HSYNC,
     output logic VSYNC
@@ -16,16 +18,12 @@ module top (
 
     logic[29:0] counter;
 
-    always_ff @(posedge pixclk) begin
-        counter <= counter + 26'd1;
-        color <= counter[27:22];
-    end
-
     logic [5:0] rgb_next;           // combinational pixel color for this (row, col)
     logic       hsync_next, vsync_next;
 
     vga myvga(.pixclk(pixclk), .valid(valid), .row(row), .col(col), .vsync(vsync_next), .hsync(hsync_next));
     pattern_gen screen(.color(color), .valid(valid), .row(row), .col(col), .rgb(rgb_next));
+    encoder enc(.clk(pixclk), .a_raw(enc_a), .b_raw(enc_b), .color(color));
 
     // Register every VGA output so the pins change once, cleanly, on each pixel
     // clock. Without this the pins show the color logic while it is still
