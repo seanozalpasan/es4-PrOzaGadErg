@@ -1,8 +1,19 @@
 module canvas (
     input logic [9:0] rowc,
     input logic [9:0] colc,
+    input logic [5:0] color,
+    input logic [9:0] cursorX, cursorY,
     output logic [5:0] rgbc
 );
+
+always_comb begin
+    rgbc = 6'b111111;
+
+    if(cursorX == rowc && cursorY == colc) begin
+        rgbc = color;
+    end
+
+end
 
 // ramdp #(
 //     .WORD_SIZE  (WORD_SIZE),
@@ -47,10 +58,5 @@ module canvas (
 // assign write_data = {btn1, btn0};
 // assign write_en   = w_enable && tick;
 
-
-
-always_comb begin
-    rgbc = 6'b111111;
-end
 
 endmodule
