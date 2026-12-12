@@ -22,10 +22,16 @@ module top (
     rotaryEncoder colorEnc(.clk(pixclk), .a_raw(colorEncA), 
                     .b_raw(colorEncB), .out(color));
 
-    rotaryEncoder xEnc(.clk(pixclk), .a_raw(xEncA), 
+    // The canvas is 480x360 screen pixels, drawn as 2x2 blocks (canvas.sv
+    // compares cursor to col/2, row/2), so the cursor lives on a 240x180 grid.
+    // Start the cursor in the middle of that grid.
+    localparam int CANVAS_W = 240;
+    localparam int CANVAS_H = 180;
+
+    rotaryEncoder #(.INIT(CANVAS_W / 2)) xEnc(.clk(pixclk), .a_raw(xEncA),
                         .b_raw(xEncB), .out(cursorXRaw));
 
-    rotaryEncoder yEnc(.clk(pixclk), .a_raw(yEncA), 
+    rotaryEncoder #(.INIT(CANVAS_H / 2)) yEnc(.clk(pixclk), .a_raw(yEncA),
                         .b_raw(yEncB), .out(cursorYRaw));
 
     //needs changing --> put stuff in cap module
@@ -39,6 +45,8 @@ module top (
     pattern_gen screen(.cursorX(cursorX), 
                         .cursorY(cursorY), .color(color), 
                         .valid(valid), .row(row), .col(col), .rgb(rgb));
+
+                        
     vga myvga(.pixclk(pixclk), .valid(valid), .row(row), .col(col), .vsync(vsync), .hsync(hsync));
     // Register every VGA output so the pins change once, cleanly, on each pixel
     // clock. Without this the pins show the color logic while it is still
