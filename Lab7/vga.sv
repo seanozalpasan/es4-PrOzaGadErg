@@ -7,8 +7,6 @@ module vga (
     output logic vsync
 );
 
-logic [9:0] OFFSET = 10'd0;
-
 always_ff @(posedge pixclk) begin
     if (col == 10'd799) begin
         col <= 10'd0;
@@ -17,9 +15,10 @@ always_ff @(posedge pixclk) begin
         col <= col + 10'd1;
     end
 end
+
 always_comb begin
 	valid = (row < 10'd480) & (col < 10'd640);
-	hsync = (col > 10'd655 + OFFSET) & (col < 10'd752 + OFFSET);
+	hsync = (col > 10'd655) & (col < 10'd752);
 	vsync = (row > 10'd489) & (row < 10'd492);
 end
 

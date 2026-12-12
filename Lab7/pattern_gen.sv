@@ -6,12 +6,16 @@ module pattern_gen (
     output logic [5:0] rgb
 );
 
-    logic [5:0] rgbc;
-    logic [5:0] rgbh;
+    logic [5:0] rgbc; //canvas color
+    logic [5:0] rgbh; //hud color
+    logic [5:0] rgbl; //left color
+    logic [5:0] rgbr; // right color
 
     logic [1:0] regionh;
     logic [1:0] regionv;
 
+    leftSide lbar(.rowl(row), .coll(col), .rgbl(rgbl));
+    rightSide rbar(.rowr(row), .colr(col), .rgbr(rgbr));
     canvas canva(.rowc(row), .colc(col - 10'd80), .rgbc(rgbc));
     // The HUD gets raw screen coordinates; its position (canvas left edge 80,
     // HUD top row 360, plus the picker's own 44/14 inset) goes in as
@@ -26,29 +30,32 @@ always_comb begin
 
     if (valid) begin
         if (col <= 10'd79)
-            regionh = 2'd2; // leftside
+            regionh = 2'b10; // leftside
         else if (col <= 10'd559)
-            regionh = 2'd0; // canvas
+            regionh = 2'b00; // middle
         else if (col <= 10'd639)
-            regionh = 2'd1; // rightside
+            regionh = 2'b01; // rightside
         else
-            regionh = 2'd3; // out of bounds
+            regionh = 2'b11; // out of bounds
 
 
         if (row <= 10'd359)
-            regionv = 2'd0; // canvas
+            regionv = 2'b00; // canvas
         else if (row <= 10'd479)
-            regionv = 2'd1; // hud
+            regionv = 2'b01; // hud
         else
-            regionv = 2'd3; // out of bounds
+            regionv = 2'b11; // out of bounds
 
         //set rgb
 
-        if (~(regionh == 2'd0)) begin
-            //the sides
-            rgb = 6'd0;
+        if (regionh == 2'b01) begin
+            //right side
+            rgb = rgbr;
+        end else if (regionh == 2'b10) begin
+            //left side
+            rgb = rgbl;
         end else begin
-            //in da middle
+            //middle
             if (regionv == 2'd0) begin //canvas
                 rgb = rgbc;
             end else begin //hud

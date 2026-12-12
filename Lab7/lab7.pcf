@@ -2,11 +2,11 @@
 set_io clk 20
 
 # Output
-set_io rgb[1] 27
-set_io rgb[2] 32
-set_io rgb[0] 26
-set_io rgb[3] 35
-set_io rgb[4] 31
-set_io rgb[5] 37
+set_io RGB[1] 27
+set_io RGB[2] 32
+set_io RGB[0] 26
+set_io RGB[3] 35
+set_io RGB[4] 31
+set_io RGB[5] 37
 set_io HSYNC 25
 set_io VSYNC 23
