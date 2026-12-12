@@ -44,7 +44,7 @@ module top (
     wrap #(.INIT(CANVAS_H / 2)) yLimit(.clk(pixclk), .lim(10'(CANVAS_H)),
                         .in(cursorYRaw), .out(cursorY));
 
-    wrap #(.INIT(4)) thiccLimit(.clk(pixclk), .lim(10'd7),
+    cap #(.INIT(0)) thiccLimit(.clk(pixclk), .lim(10'd8),
                         .in(thiccnessRaw), .out(thiccness));    
 
     pattern_gen screen(.cursorX(cursorX), 

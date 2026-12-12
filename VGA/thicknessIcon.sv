@@ -60,7 +60,7 @@ module thicknessIcon (
         bitmap_col = col[5:2];  // Divide col by 4
 
         // Calculate where the fill begins
-        fill_start = 16 - (thickness * 2);
+        fill_start = 16 - ((thickness * 2) + 2);
 
         // Fill from the bottom upward
         if (bitmap_row >= fill_start)
