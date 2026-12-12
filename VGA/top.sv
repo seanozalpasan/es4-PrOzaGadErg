@@ -34,15 +34,17 @@ module top (
                         .b_raw(yEncB), .out(cursorYRaw));
 
     rotaryEncoder thiccEnc(.clk(pixclk), .a_raw(thiccEncA),
-                            .b_raw(thiccEncB), .out(thiccnessRaw))
+                            .b_raw(thiccEncB), .out(thiccnessRaw));
 
     // cap turns each raw encoder count into a cursor position that starts in
     // the middle of the canvas and wraps around at the edges.
     wrap #(.INIT(CANVAS_W / 2)) xLimit(.clk(pixclk), .lim(10'(CANVAS_W)),
                         .in(cursorXRaw), .out(cursorX));
+
     wrap #(.INIT(CANVAS_H / 2)) yLimit(.clk(pixclk), .lim(10'(CANVAS_H)),
                         .in(cursorYRaw), .out(cursorY));
-    wrap #(.INIT(0)) yLimit(.clk(pixclk), .lim(10'd7),
+
+    wrap #(.INIT(4)) thiccLimit(.clk(pixclk), .lim(10'd7),
                         .in(thiccnessRaw), .out(thiccness));    
 
     pattern_gen screen(.cursorX(cursorX), 
