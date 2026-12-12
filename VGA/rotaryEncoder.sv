@@ -62,7 +62,7 @@ module rotaryEncoder #(
     // 3. Quadrature decode. {A,B} walks the Gray sequence 00->01->11->10->00
     //    one way and the reverse the other way.
     logic [1:0] ab = 2'b11, ab_prev = 2'b11;
-    logic [7:0] count = 8'd0;            // 256 states = 64 colors x 4 transitions
+    logic [10:0] count = 11'd0;
 
     always_ff @(posedge clk) begin
         ab      <= {a_db, b_db};
@@ -77,6 +77,6 @@ module rotaryEncoder #(
     end
 
     // 4. Pick the 6 bits above the "sub-click" bits. Wraps 63 <-> 0 for free.
-    assign out = 6'(count >> SHIFT);
+    assign out = 10'(count >> SHIFT);
 
 endmodule

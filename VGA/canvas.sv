@@ -9,7 +9,7 @@ module canvas (
 always_comb begin
     rgbc = 6'b111111;
 
-    if(cursorX == rowc && cursorY == colc) begin
+    if(cursorX ==  colc / 2 && cursorY == rowc / 2) begin
         rgbc = color;
     end
 
