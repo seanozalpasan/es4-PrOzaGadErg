@@ -39,8 +39,7 @@ endmodule
 
 module rotaryEncoder #(
     parameter int SHIFT = 2,
-    parameter int DEBOUNCE_CLKS = 50_000,
-    parameter int INIT = 0               // value `out` shows at power-up (e.g. screen center)
+    parameter int DEBOUNCE_CLKS = 50_000
 ) (
     input  logic       clk,              // pixclk
     input  logic       a_raw,            // EC11 pin A (async, active pull-up)
@@ -63,11 +62,7 @@ module rotaryEncoder #(
     // 3. Quadrature decode. {A,B} walks the Gray sequence 00->01->11->10->00
     //    one way and the reverse the other way.
     logic [1:0] ab = 2'b11, ab_prev = 2'b11;
-    // count holds "sub-click" steps, and out = count >> SHIFT, so start it at
-    // INIT << SHIFT to make out == INIT right after the FPGA is programmed.
-    // The FPGA loads this value into the flip-flops at configuration; after
-    // that, the knob moves count up and down from there as usual.
-    logic [10:0] count = 11'(INIT << SHIFT);
+    logic [10:0] count = 11'd0;
 
     always_ff @(posedge clk) begin
         ab      <= {a_db, b_db};
