@@ -1,11 +1,10 @@
-module cap #(
-    parameter lim = 3
-    )(
+module cap (
+    input logic [7:0] lim,
     input logic [9:0] in,
-    output logic [9;0] out
+    output logic [9:0] out
 );
 
-always_ff begin
+always_comb begin
     if(in > lim) begin
         out = lim;
     end
