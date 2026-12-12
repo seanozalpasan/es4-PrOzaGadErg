@@ -1,0 +1,36 @@
+module saveFileIcon (
+    input  logic [5:0] row,
+    input  logic [5:0] col,
+    output logic pixel
+);
+
+    logic [15:0] bitmap [0:15];
+
+    initial begin
+        // Default: black
+        for (int i = 0; i < 16; i++)
+            bitmap[i] = 16'b0;
+
+        bitmap[0]  = 16'b0110000011000100;
+        bitmap[1]  = 16'b1110000011000110;
+        bitmap[2]  = 16'b1110000011000111;
+        bitmap[3]  = 16'b1110000011000111;
+        bitmap[4]  = 16'b1111000000001111;
+        bitmap[5]  = 16'b1111111111111111;
+        bitmap[6]  = 16'b1111111111111111;
+        bitmap[7]  = 16'b1111111111111111;
+        bitmap[8]  = 16'b1100000000000011;
+        bitmap[9]  = 16'b1100111111110011;
+        bitmap[10] = 16'b1100000000000011;
+        bitmap[11] = 16'b1100111111110011;
+        bitmap[12] = 16'b1100000000000011;
+        bitmap[13] = 16'b1100111111110011;
+        bitmap[14] = 16'b1100000000000011;
+        bitmap[15] = 16'b1111111111111111;
+    end
+
+    always_comb begin
+        pixel = bitmap[row / 4][15 - (col / 4)];
+    end
+
+endmodule
