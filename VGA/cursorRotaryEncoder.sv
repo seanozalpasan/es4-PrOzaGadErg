@@ -1,0 +1,67 @@
+module debounce #(parameter int CLKS = 50_000) (
+    input  logic clk,
+    input  logic raw,                    // already synchronized to clk
+    output logic clean
+);
+    logic [$clog2(CLKS+1)-1:0] cnt = '0;
+    logic stable = 1'b1;                 // idle level is high (pull-up)
+
+    always_ff @(posedge clk) begin
+        if (raw == stable) begin
+            cnt <= '0;                   // nothing new, or it bounced back
+        end else if (cnt == CLKS) begin
+            stable <= raw;               // held a new level long enough: accept it
+            cnt    <= '0;
+        end else begin
+            cnt <= cnt + 1'b1;
+        end
+    end
+
+    assign clean = stable;
+endmodule
+
+
+module cursorRotaryEncoder #(
+    parameter int SHIFT = 2,
+    parameter int DEBOUNCE_CLKS = 50_000
+) (
+    input  logic       clk,              // pixclk
+    input  logic       a_raw,            // EC11 pin A (async, active pull-up)
+    input  logic       b_raw,            // EC11 pin B
+    output logic [9:0] cursorX, cursorY,
+    output logic [5:0] color
+);
+
+    // 1. Synchronize the asynchronous knob signals into the pixclk domain.
+    logic [1:0] a_sync = 2'b11, b_sync = 2'b11;
+    always_ff @(posedge clk) begin
+        a_sync <= {a_sync[0], a_raw};
+        b_sync <= {b_sync[0], b_raw};
+    end
+
+    // 2. Remove contact bounce.
+    logic a_db, b_db;
+    debounce #(.CLKS(DEBOUNCE_CLKS)) db_a (.clk(clk), .raw(a_sync[1]), .clean(a_db));
+    debounce #(.CLKS(DEBOUNCE_CLKS)) db_b (.clk(clk), .raw(b_sync[1]), .clean(b_db));
+
+    // 3. Quadrature decode. {A,B} walks the Gray sequence 00->01->11->10->00
+    //    one way and the reverse the other way.
+    logic [1:0] ab = 2'b11, ab_prev = 2'b11;
+    logic [7:0] count = 8'd0;            // 256 states = 64 colors x 4 transitions
+
+    always_ff @(posedge clk) begin
+        ab      <= {a_db, b_db};
+        ab_prev <= ab;
+        if (ab != ab_prev) begin
+            case ({ab_prev, ab})
+                4'b00_01, 4'b01_11, 4'b11_10, 4'b10_00: count <= count + 8'd1;
+                4'b00_10, 4'b10_11, 4'b11_01, 4'b01_00: count <= count - 8'd1;
+                default: ;               // illegal jump: ignore
+            endcase
+        end
+    end
+
+    // 4. Pick the 6 bits above the "sub-click" bits. Wraps 63 <-> 0 for free.
+    assign color = 6'(count >> SHIFT);
+
+endmodule
