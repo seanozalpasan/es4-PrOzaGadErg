@@ -3,13 +3,19 @@ module canvas (
     input logic [9:0] colc,
     input logic [5:0] color,
     input logic [9:0] cursorX, cursorY,
+    input logic [2:0] thiccness,
     output logic [5:0] rgbc
 );
+
+logic [9:0]cursorXDiff, cursorYDiff;
+
+assign cursorXDiff = cursorX - colc;
+assign cursorYDiff = cursorY - rowc;
 
 always_comb begin
     rgbc = 6'b111111;
 
-    if(cursorX ==  colc / 2 && cursorY == rowc / 2) begin
+    if((cursorXDiff * cursorXDiff) + (cursorYDiff * cursorYDiff) < (thiccness * thiccness)) begin
         rgbc = color;
     end
 

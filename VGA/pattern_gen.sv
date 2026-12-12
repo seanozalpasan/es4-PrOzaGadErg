@@ -2,6 +2,7 @@ module pattern_gen (
     input logic valid,
     input logic [9:0] row, col, cursorX, cursorY,
     input logic [5:0] color,
+    input logic [2:0] thiccness,
     output logic [5:0] rgb
 );
 
@@ -16,7 +17,7 @@ module pattern_gen (
     hudLeftSide lbar(.rowl(row), .coll(col), .rgbl(rgbl));
     hudRightSide rbar(.rowr(row), .colr(col), .rgbr(rgbr), .fillcol(color));
     canvas canva(.rowc(row), .colc(col - 10'd80), .rgbc(rgbc),
-                .color(color), .cursorX(cursorX), .cursorY(cursorY));
+                .color(color), .cursorX(cursorX), .cursorY(cursorY), .thiccness(thiccness));
 
     
     // The HUD gets raw screen coordinates; its position (canvas left edge 80,

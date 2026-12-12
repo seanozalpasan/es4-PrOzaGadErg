@@ -12,7 +12,7 @@ module top (
 
     logic valid;
     logic [9:0] row, col, cursorXRaw, cursorYRaw, cursorX, cursorY;
-    logic [2:0] thiccness;
+    logic [2:0] thiccness, thiccnessRaw;
     logic [5:0] color;
 
     //outputs to the display
@@ -33,19 +33,20 @@ module top (
     rotaryEncoder yEnc(.clk(pixclk), .a_raw(yEncA),
                         .b_raw(yEncB), .out(cursorYRaw));
 
+    rotaryEncoder thiccEnc(.clk(pixclk), .a_raw(thiccEncA),
+                            .b_raw(thiccEncB), .out(thiccnessRaw))
+
     // cap turns each raw encoder count into a cursor position that starts in
     // the middle of the canvas and wraps around at the edges.
     wrap #(.INIT(CANVAS_W / 2)) xLimit(.clk(pixclk), .lim(10'(CANVAS_W)),
                         .in(cursorXRaw), .out(cursorX));
     wrap #(.INIT(CANVAS_H / 2)) yLimit(.clk(pixclk), .lim(10'(CANVAS_H)),
                         .in(cursorYRaw), .out(cursorY));
-
-    // rotaryEncoder transEnc(.clk(pixclk), .a_raw(thiccEncA), 
-    //                     .b_raw(thiccEncB), .out(thiccness));
-    
+    wrap #(.INIT(0)) yLimit(.clk(pixclk), .lim(10'd7),
+                        .in(thiccnessRaw), .out(thiccness));    
 
     pattern_gen screen(.cursorX(cursorX), 
-                        .cursorY(cursorY), .color(color), 
+                        .cursorY(cursorY), .color(color), .thiccness(thiccness),
                         .valid(valid), .row(row), .col(col), .rgb(rgb));
 
     vga myvga(.pixclk(pixclk), .valid(valid), .row(row), .col(col), .vsync(vsync), .hsync(hsync));
