@@ -11,7 +11,7 @@ module top (
     mypll pll(.clock_in(clk), .clock_out(pixclk));
 
     logic valid;
-    logic [9:0] row, col, cursorX, cursorY;
+    logic [9:0] row, col, cursorXRaw, cursorYRaw, cursorX, cursorY;
     logic [2:0] thiccness;
     logic [5:0] color;
 
@@ -23,10 +23,15 @@ module top (
                     .b_raw(colorEncB), .out(color));
 
     rotaryEncoder xEnc(.clk(pixclk), .a_raw(xEncA), 
-                        .b_raw(xEncB), .out(cursorX));
+                        .b_raw(xEncB), .out(cursorXRaw));
 
     rotaryEncoder yEnc(.clk(pixclk), .a_raw(yEncA), 
-                        .b_raw(yEncB), .out(cursorY));
+                        .b_raw(yEncB), .out(cursorYRaw));
+
+    //needs changing --> put stuff in cap module
+    //into the rotaryEncoder module
+    cap xLimit(.lim(240), .in(cursorXRaw), .out(cursorX));
+    cap yLimit(.lim(240), .in(cursorYRaw), .out(cursorY));
 
     // rotaryEncoder transEnc(.clk(pixclk), .a_raw(thiccEncA), 
     //                     .b_raw(thiccEncB), .out(thiccness));
