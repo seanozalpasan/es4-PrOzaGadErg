@@ -7,18 +7,24 @@ module canvas (
     output logic [5:0] rgbc
 );
 
-logic [9:0] cursorXDiff, cursorYDiff;
-logic [9:0] whatever;
+logic signed [10:0] cursorXDiff, cursorYDiff;
+logic [21:0] xSquared, ySquared;
+logic [22:0] distanceSquared;
+logic [5:0] radius;
 
-assign cursorXDiff = cursorX - (colc/2);
-assign cursorYDiff = cursorY - (rowc/2);
+assign cursorXDiff = $signed({1'b0, cursorX}) - $signed({1'b0, (colc / 2)});
+assign cursorYDiff = $signed({1'b0, cursorY}) - $signed({1'b0, (rowc / 2)});
 
-assign whatever = thiccness + 1'b1;
+assign xSquared = cursorXDiff * cursorXDiff;
+assign ySquared = cursorYDiff * cursorYDiff;
+assign distanceSquared = xSquared + ySquared;
+
+assign radius = thiccness + 1'b1;
 
 always_comb begin
     rgbc = 6'b111111;
 
-    if((cursorXDiff * cursorXDiff) + (cursorYDiff * cursorYDiff) < (whatever * whatever)) begin
+    if(distanceSquared < radius * radius) begin
         rgbc = color;
     end
 
