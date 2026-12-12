@@ -14,8 +14,8 @@ module pattern_gen (
     logic [1:0] regionv;
 
     hudLeftSide lbar(.rowl(row), .coll(col), .rgbl(rgbl));
-    hudRightSide rbar(.rowr(row), .colr(col), .rgbr(rgbr));
-    canvas canva(.rowc(row), .colc(col - 10'd80), .rgbc(rgbc), 
+    hudRightSide rbar(.rowr(row), .colr(col), .rgbr(rgbr), .fillcol(color));
+    canvas canva(.rowc(row), .colc(col - 10'd80), .rgbc(rgbc),
                 .color(color), .cursorX(cursorX), .cursorY(cursorY));
 
     
