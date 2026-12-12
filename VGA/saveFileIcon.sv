@@ -11,11 +11,11 @@ module saveFileIcon (
         for (int i = 0; i < 16; i++)
             bitmap[i] = 16'b0;
 
-        bitmap[0]  = 16'b0110000011000100;
-        bitmap[1]  = 16'b1110000011000110;
-        bitmap[2]  = 16'b1110000011000111;
-        bitmap[3]  = 16'b1110000011000111;
-        bitmap[4]  = 16'b1111000000001111;
+        bitmap[0]  = 16'b0110000011001100;
+        bitmap[1]  = 16'b1110000011001110;
+        bitmap[2]  = 16'b1110000011001111;
+        bitmap[3]  = 16'b1110000011001111;
+        bitmap[4]  = 16'b1110000000001111;
         bitmap[5]  = 16'b1111111111111111;
         bitmap[6]  = 16'b1111111111111111;
         bitmap[7]  = 16'b1111111111111111;
@@ -30,7 +30,7 @@ module saveFileIcon (
     end
 
     always_comb begin
-        pixel = bitmap[row / 4][15 - (col / 4)];
+        pixel = bitmap[row >> 2][15 - (col >> 2)];
     end
 
 endmodule
