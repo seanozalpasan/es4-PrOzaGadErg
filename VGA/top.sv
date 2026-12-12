@@ -12,18 +12,18 @@ module top (
     mypll pll(.clock_in(clk), .clock_out(pixclk));
 
     logic valid;
-    logic [9:0] row;
-    logic [9:0] col;
+    logic [9:0] row, col, cursorX, cursorY,
     logic [5:0] color;
 
     //outputs to the display
     logic [5:0] rgb;
     logic hsync, vsync;
 
+    cursorRotaryEncoder encXY(.clk(pixclk), .a_raw(enc_a), .b_raw(enc_b), .color(color));
+    colorRotaryEncoder enc(.clk(pixclk), .a_raw(enc_a), .b_raw(enc_b), .color(color));
+    
+    pattern_gen screen(.cursorX(cursorX), .cursorY(cursorY), .color(color), .valid(valid), .row(row), .col(col), .rgb(rgb));
     vga myvga(.pixclk(pixclk), .valid(valid), .row(row), .col(col), .vsync(vsync), .hsync(hsync));
-    pattern_gen screen(.color(color), .valid(valid), .row(row), .col(col), .rgb(rgb));
-    encoder enc(.clk(pixclk), .a_raw(enc_a), .b_raw(enc_b), .color(color));
-
     // Register every VGA output so the pins change once, cleanly, on each pixel
     // clock. Without this the pins show the color logic while it is still
     // settling, which shows up as streaks on screen. The syncs get the same

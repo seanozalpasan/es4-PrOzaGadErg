@@ -1,7 +1,6 @@
 module pattern_gen (
     input logic valid,
-    input logic [9:0] row,
-    input logic [9:0] col,
+    input logic [9:0] row, col, cursorX, cursorY,
     input logic [5:0] color,
     output logic [5:0] rgb
 );
