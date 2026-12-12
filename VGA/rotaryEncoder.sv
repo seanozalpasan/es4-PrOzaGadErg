@@ -1,4 +1,20 @@
-module debounce #(parameter int CLKS = 50_000) (
+// EC11 rotary encoder -> 6-bit color index for the HUD picker.
+//
+// Pipeline:  raw pin -> 2-FF synchronizer -> debounce -> quadrature decode
+//            -> 8-bit up/down counter -> color = counter >> SHIFT (6 bits, wraps)
+//
+// SHIFT = 2 : one click of the knob = one full A/B cycle = 4 transitions
+//             (the common EC11 "20 detents / 20 pulses" part).
+// SHIFT = 1 : use this if your EC11 gives 2 transitions per click
+//             ("15 detents / 30 pulses" part). If one click moves the
+//             highlight by the wrong amount, change this.
+//
+// If turning clockwise moves the highlight the wrong way, swap the A and B
+// wires (or the two pins in the .pcf).
+
+module debounce #(
+    parameter int CLKS = 50_000          // ~2 ms at 25 MHz: input must hold this long
+) (
     input  logic clk,
     input  logic raw,                    // already synchronized to clk
     output logic clean
@@ -21,15 +37,14 @@ module debounce #(parameter int CLKS = 50_000) (
 endmodule
 
 
-module cursorRotaryEncoder #(
+module rotaryEncoder #(
     parameter int SHIFT = 2,
     parameter int DEBOUNCE_CLKS = 50_000
 ) (
     input  logic       clk,              // pixclk
     input  logic       a_raw,            // EC11 pin A (async, active pull-up)
     input  logic       b_raw,            // EC11 pin B
-    output logic [9:0] cursorX, cursorY,
-    output logic [5:0] color
+    output logic [9:0] out
 );
 
     // 1. Synchronize the asynchronous knob signals into the pixclk domain.
@@ -62,6 +77,6 @@ module cursorRotaryEncoder #(
     end
 
     // 4. Pick the 6 bits above the "sub-click" bits. Wraps 63 <-> 0 for free.
-    assign color = 6'(count >> SHIFT);
+    assign out = 6'(count >> SHIFT);
 
 endmodule

@@ -12,17 +12,20 @@ module top (
     mypll pll(.clock_in(clk), .clock_out(pixclk));
 
     logic valid;
-    logic [9:0] row, col, cursorX, cursorY,
+    logic [9:0] row, col, cursorX, cursorY;
     logic [5:0] color;
 
     //outputs to the display
     logic [5:0] rgb;
     logic hsync, vsync;
 
-    cursorRotaryEncoder encXY(.clk(pixclk), .a_raw(enc_a), .b_raw(enc_b), .color(color));
-    colorRotaryEncoder enc(.clk(pixclk), .a_raw(enc_a), .b_raw(enc_b), .color(color));
+    rotaryEncoder colorEnc(.clk(pixclk), .a_raw(enc_a), 
+                    .b_raw(enc_b), .out(color));
+
+    rotaryEncoder xEnc(.clk(pixclk), .a_raw(enc_a), 
+                        .b_raw(enc_b), .out(cursorX));
     
-    pattern_gen screen(.cursorX(cursorX), .cursorY(cursorY), .color(color), .valid(valid), .row(row), .col(col), .rgb(rgb));
+    pattern_gen screen(.cursorX(cursorX), .cursorY(10'd60), .color(color), .valid(valid), .row(row), .col(col), .rgb(rgb));
     vga myvga(.pixclk(pixclk), .valid(valid), .row(row), .col(col), .vsync(vsync), .hsync(hsync));
     // Register every VGA output so the pins change once, cleanly, on each pixel
     // clock. Without this the pins show the color logic while it is still
