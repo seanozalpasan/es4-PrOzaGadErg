@@ -6,7 +6,17 @@ module pattern_gen (
     input logic [5:0] color,
     input logic [2:0] thiccness,
     input logic [1:0] file,
-    output logic [5:0] rgb
+    output logic [5:0] rgb,
+
+    // canvas host port (SD card save/load), passed straight to canvas.sv
+    input  logic       hostReq,
+    input  logic       hostWe,
+    input  logic [1:0] hostFile,
+    input  logic [7:0] hostX,
+    input  logic [7:0] hostY,
+    input  logic [5:0] hostWdata,
+    output logic       hostAck,
+    output logic [5:0] hostRdata
 );
 
     logic [5:0] rgbc; //canvas color
@@ -22,7 +32,9 @@ module pattern_gen (
     // The canvas gets the raw screen row/col: it is pipelined internally and
     // works ahead of the beam itself, so rgbc is already lined up with (row, col).
     canvas canva(.clk(clk), .rst(rst), .file(file), .row(row), .col(col), .rgbc(rgbc),
-                .color(color), .cursorX(cursorX), .cursorY(cursorY), .thiccness(thiccness));
+                .color(color), .cursorX(cursorX), .cursorY(cursorY), .thiccness(thiccness),
+                .hostReq(hostReq), .hostWe(hostWe), .hostFile(hostFile), .hostX(hostX),
+                .hostY(hostY), .hostWdata(hostWdata), .hostAck(hostAck), .hostRdata(hostRdata));
 
 
     // The HUD gets raw screen coordinates; its position (canvas left edge 80,

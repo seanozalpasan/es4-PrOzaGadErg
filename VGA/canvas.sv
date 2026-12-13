@@ -27,7 +27,7 @@
 //     phase 0: read the word
 //     phase 1: latch it for the display (DATAOUT goes undefined after a
 //              write, so it must be saved first); write pixel 0 if in brush
-//     phase 2: (idle)
+//     phase 2: host port (SD card save/load), otherwise idle
 //     phase 3: write pixel 1 if in brush
 // The memory side therefore runs MEM_AHEAD = 2 columns ahead of the pixel
 // being displayed, so the latched word is ready exactly when it is needed.
@@ -38,6 +38,18 @@
 //
 // The active file only changes at the start of a frame, so one frame never
 // shows the top of one file and the bottom of another.
+//
+// -------------------------------------------------------------- host port ---
+// Lets the SD card logic read or write one grid pixel of ANY file, using the
+// free phase 2 (one access per 4 clocks, far faster than the SD card needs).
+//   hostReq (1 clk) with hostWe, hostFile, hostX/hostY (grid), hostWdata
+//   -> some clocks later hostAck (1 clk); for a read, hostRdata is valid with it.
+// hostWdata / hostRdata are DISPLAYED colors (RRGGBB); the inversion for
+// storage happens in here. One request at a time: new hostReq pulses are
+// ignored until the hostAck. Requests wait while the clear sweep runs.
+// A read issued in phase 2 shows on DATAOUT during phase 3; phase 3 may be a
+// brush write, after which DATAOUT is undefined, so it is captured at the
+// end of phase 3 (like the display word at the end of phase 1).
 //
 // ------------------------------------------------------------ clear sweep ---
 // SPRAM is NOT loaded by the bitstream: at power-up it holds random data
@@ -56,7 +68,17 @@ module canvas (
     input  logic [5:0] color,            // brush color (RRGGBB)
     input  logic [9:0] cursorX, cursorY, // brush center on the 240x180 grid
     input  logic [2:0] thiccness,        // brush radius - 1 (radius 1..8)
-    output logic [5:0] rgbc              // color of the canvas pixel at (row, col)
+    output logic [5:0] rgbc,             // color of the canvas pixel at (row, col)
+
+    // host port (see header)
+    input  logic       hostReq,          // 1-clk pulse: start an access
+    input  logic       hostWe,           // 1 = write, 0 = read
+    input  logic [1:0] hostFile,         // file 0..2
+    input  logic [7:0] hostX,            // grid column 0..239
+    input  logic [7:0] hostY,            // grid row 0..179
+    input  logic [5:0] hostWdata,        // color to write (displayed RRGGBB)
+    output logic       hostAck,          // 1-clk pulse: access done
+    output logic [5:0] hostRdata         // color read (displayed RRGGBB)
 );
 
     localparam logic [9:0]  CANVAS_X0      = 10'd80;    // left edge (screen col)
@@ -137,12 +159,16 @@ module canvas (
     logic [15:0] fileBase, rowBase;
     assign gyM = mrow[8:1];
 
-    always_comb
-        case (fileQ)
-            2'd1:    fileBase = WORDS_PER_FILE;
-            2'd2:    fileBase = WORDS_PER_FILE * 16'd2;
-            default: fileBase = 16'd0;
+    // First word of a file.
+    function automatic logic [15:0] fileStart(input logic [1:0] f);
+        case (f)
+            2'd1:    fileStart = WORDS_PER_FILE;
+            2'd2:    fileStart = WORDS_PER_FILE * 16'd2;
+            default: fileStart = 16'd0;
         endcase
+    endfunction
+
+    assign fileBase = fileStart(fileQ);
 
     always_ff @(posedge clk)
         rowBase <= fileBase + {1'b0, gyM, 7'd0} - {5'd0, gyM, 3'd0};
@@ -166,6 +192,73 @@ module canvas (
         end
     end
 
+    logic [15:0] dout [0:3];          // SPRAM read data, one per block
+
+    // ------------------------------------------------ host port -----------
+    // Every input is registered first, and the address is built over two
+    // clocks, so none of this lengthens the display/brush timing paths.
+    // Control flags start idle at configuration (like `clearing` below),
+    // so the port works even before rst is ever pulsed.
+    logic        hostPending   = 1'b0;   // an access is in progress
+    logic [1:0]  hostAddrStage = 2'd0;   // 0: latched, 1: row base done, 2: address ready
+    logic        hostWeQ;
+    logic [1:0]  hostFileQ;
+    logic [7:0]  hostXQ, hostYQ;
+    logic [5:0]  hostWdataQ;
+    logic [15:0] hostRowBase, hostAddr;
+    logic        hostGo      = 1'b0;     // this clock (phase 2) is the host access
+    logic        hostCapture = 1'b0;     // this clock (phase 3) holds the read data
+    initial hostAck = 1'b0;
+
+    always_ff @(posedge clk) begin
+        if (rst) begin
+            hostPending   <= 1'b0;
+            hostAddrStage <= 2'd0;
+            hostGo        <= 1'b0;
+            hostCapture   <= 1'b0;
+            hostAck       <= 1'b0;
+        end else begin
+            hostAck     <= 1'b0;
+            hostCapture <= hostGo;
+            // Phase 1 now -> phase 2 next clock: start the access then.
+            hostGo <= hostPending && hostAddrStage == 2'd2 && !hostGo && !hostCapture
+                   && !clearing && phase == 2'd1;
+
+            if (!hostPending) begin
+                if (hostReq) begin
+                    hostPending   <= 1'b1;
+                    hostAddrStage <= 2'd0;
+                    hostWeQ       <= hostWe;
+                    hostFileQ     <= hostFile;
+                    hostXQ        <= hostX;
+                    hostYQ        <= hostY;
+                    hostWdataQ    <= hostWdata;
+                end
+            end else begin
+                if (hostAddrStage == 2'd0) begin
+                    // gy*120 = gy*128 - gy*8, like rowBase above.
+                    hostRowBase   <= fileStart(hostFileQ) + {1'b0, hostYQ, 7'd0} - {5'd0, hostYQ, 3'd0};
+                    hostAddrStage <= 2'd1;
+                end else if (hostAddrStage == 2'd1) begin
+                    hostAddr      <= hostRowBase + {9'd0, hostXQ[7:1]};
+                    hostAddrStage <= 2'd2;
+                end
+                if (hostCapture) begin
+                    // End of phase 3: take the word read in phase 2.
+                    hostRdata   <= ~(hostXQ[0] ? dout[hostAddr[15:14]][13:8]
+                                               : dout[hostAddr[15:14]][5:0]);
+                    hostAck     <= 1'b1;
+                    hostPending <= 1'b0;
+                end
+            end
+        end
+    end
+
+    logic [3:0]  hostMask;
+    logic [15:0] hostWord;
+    assign hostMask = hostXQ[0] ? 4'b1100 : 4'b0011;                 // odd gx: high byte
+    assign hostWord = {2'b00, ~hostWdataQ, 2'b00, ~hostWdataQ};       // stored inverted
+
     // ------------------------------------------------ SPRAM ---------------
     logic        we;                    // write this clock
     logic [3:0]  mask;                  // which nibbles (= which pixel) to write
@@ -175,21 +268,22 @@ module canvas (
     assign wdata = {2'b00, ~color, 2'b00, ~color};        // same byte for either pixel
 
     // While clearing, the sweep drives every block: write 0 to all nibbles.
+    // In the host's phase-2 slot the host drives address, data and mask.
     logic [13:0] ramAddr;
     logic [15:0] ramData;
     logic [3:0]  ramMask;
-    assign ramAddr = clearing ? clearAddr : addr[13:0];
-    assign ramData = clearing ? 16'd0     : wdata;
-    assign ramMask = clearing ? 4'b1111   : mask;
+    assign ramAddr = clearing ? clearAddr : (hostGo ? hostAddr[13:0] : addr[13:0]);
+    assign ramData = clearing ? 16'd0     : (hostGo ? hostWord       : wdata);
+    assign ramMask = clearing ? 4'b1111   : (hostGo ? hostMask       : mask);
 
-    logic [15:0] dout [0:3];
     for (genvar b = 0; b < 4; b++) begin : bank
         SB_SPRAM256KA spram (
             .ADDRESS    (ramAddr),
             .DATAIN     (ramData),
             .MASKWREN   (ramMask),
-            // clear: all blocks; drawing: only the block that holds this word
-            .WREN       (clearing || (we && addr[15:14] == 2'(b))),
+            // clear: all blocks; drawing / host write: only the block that holds the word
+            .WREN       (clearing || (we && addr[15:14] == 2'(b))
+                                  || (hostGo && hostWeQ && hostAddr[15:14] == 2'(b))),
             .CHIPSELECT (1'b1),                         // all blocks read every clock; one is used
             .CLOCK      (clk),
             .STANDBY    (1'b0),

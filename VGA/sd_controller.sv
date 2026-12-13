@@ -1,7 +1,7 @@
 // SD card controller, SPI mode.
 //   Step 2: power-up + initialization.
 //   Step 3: single-block read (CMD17), streamed out one byte at a time.
-//   (Block write comes in a later step.)
+//   Step 5: single-block write (CMD24), bytes fetched one at a time.
 //
 // Init sequence (SD Physical Layer spec, SPI mode), all at <= 400 kHz:
 //   1. Wait >= 1 ms after power-up, then send >= 74 clocks with CS HIGH
@@ -26,6 +26,16 @@
 //   byte when rdValid is high (one byte every ~35 clocks at the fast speed).
 //   rdDone pulses once the whole block arrived. `ready` is low meanwhile.
 //
+// Block write (only accepted while `ready`; a read request wins if both come):
+//   pulse wrStart with wrLba -> CMD24 -> R1 0x00 -> one 0xFF gap -> token 0xFE
+//   -> 512 data bytes -> 2 CRC bytes (0xFF; not checked in SPI mode)
+//   -> data response xxx0_0101 = accepted -> card busy (MISO reads 0x00)
+//   until it has written the block to flash -> done.
+//   Bytes are fetched with a handshake, so the source may take any time:
+//   the controller pulses wrReq ("next byte please"); the source answers with
+//   wrValid (1 clk) + wrData. Exactly 512 requests per block, in order.
+//   wrDone pulses once the card has stored the block.
+//
 // Every command is: CS low, 6 bytes out, poll with 0xFF until a byte with
 // MSB 0 comes back (R1, at most R1_POLL_MAX bytes), read any extra response
 // bytes (and, for CMD17, the data block), then CS high and one more 0xFF
@@ -38,7 +48,8 @@
 //   4 = CMD58: bad answer, or not an SDHC card
 //   5 = block read failed (CMD17 rejected, error token, or no data in time;
 //       this is also what pulling the card out looks like)
-//   (6 and up are used by fat32_locator for filesystem problems.)
+//   (6-9 are used by fat32_locator for filesystem problems.)
+//  10 = block write failed (CMD24 rejected, data rejected, or busy too long)
 // After an error it waits RETRY_US and starts over from power-up, so
 // plugging a card in later recovers without a reset. errCode stays set until
 // an init succeeds.
@@ -51,6 +62,7 @@ module sd_controller #(
     parameter int POWERUP_US        = 2_000,      // wait before the first clocks (spec: >= 1 ms)
     parameter int ACMD41_TIMEOUT_US = 1_000_000,  // spec: cards finish within 1 s
     parameter int READ_TIMEOUT_US   = 250_000,    // wait for the data token (spec: 100 ms)
+    parameter int WRITE_TIMEOUT_US  = 500_000,    // card busy after a write (spec: 250 ms)
     parameter int RETRY_US          = 1_000_000,  // pause before trying again after an error
     parameter int R1_POLL_MAX       = 10          // bytes to wait for R1 (spec: at most 8)
 ) (
@@ -67,7 +79,14 @@ module sd_controller #(
     input  logic [31:0] rdLba,     // sector number to read (held with rdStart)
     output logic [7:0]  rdData,    // one byte of the block ...
     output logic        rdValid,   // ... valid for this 1-clk pulse
-    output logic        rdDone     // 1-clk pulse: all 512 bytes delivered
+    output logic        rdDone,    // 1-clk pulse: all 512 bytes delivered
+
+    input  logic        wrStart,   // 1-clk pulse, only acted on while ready
+    input  logic [31:0] wrLba,     // sector number to write (held with wrStart)
+    output logic        wrReq,     // 1-clk pulse: present the next byte
+    input  logic [7:0]  wrData,    // ... the byte,
+    input  logic        wrValid,   // ... valid for this 1-clk pulse
+    output logic        wrDone     // 1-clk pulse: the card stored the block
 );
 
     // ---------------- constants ----------------
@@ -79,9 +98,11 @@ module sd_controller #(
     localparam int POWERUP_CLKS  = CLKS_PER_US * POWERUP_US;
     localparam int ACMD41_CLKS   = CLKS_PER_US * ACMD41_TIMEOUT_US;
     localparam int READ_CLKS     = CLKS_PER_US * READ_TIMEOUT_US;
+    localparam int WRITE_CLKS    = CLKS_PER_US * WRITE_TIMEOUT_US;
     localparam int RETRY_CLKS    = CLKS_PER_US * RETRY_US;
     localparam int MAX_A         = (ACMD41_CLKS > RETRY_CLKS) ? ACMD41_CLKS : RETRY_CLKS;
-    localparam int MAX_WAIT_CLKS = (MAX_A > READ_CLKS) ? MAX_A : READ_CLKS;
+    localparam int MAX_B         = (READ_CLKS > WRITE_CLKS) ? READ_CLKS : WRITE_CLKS;
+    localparam int MAX_WAIT_CLKS = (MAX_A > MAX_B) ? MAX_A : MAX_B;
     localparam int TIMER_WIDTH   = $clog2(MAX_WAIT_CLKS + 1);
 
     localparam int DUMMY_BYTES = 10;    // 80 clocks with CS high (spec: >= 74)
@@ -93,8 +114,9 @@ module sd_controller #(
     localparam logic [3:0] ERR_ACMD41 = 4'd3;
     localparam logic [3:0] ERR_CMD58  = 4'd4;
     localparam logic [3:0] ERR_READ   = 4'd5;
+    localparam logic [3:0] ERR_WRITE  = 4'd10;
 
-    localparam logic [7:0] DATA_TOKEN = 8'hFE;   // "data block starts now"
+    localparam logic [7:0] DATA_TOKEN = 8'hFE;   // "data block starts now" (both directions)
 
     // ---------------- SPI byte engine ----------------
     logic                 spiStart, spiDone;
@@ -112,7 +134,7 @@ module sd_controller #(
     // ---------------- state ----------------
     // Main FSM. ISSUE..END run one command; CHECK decides what comes next
     // based on which step (`step`) the command belonged to.
-    typedef enum logic [3:0] {
+    typedef enum logic [4:0] {
         ST_POWERUP,   // CS high, wait POWERUP_US
         ST_DUMMY,     // CS high, 10 x 0xFF
         ST_ISSUE,     // load the 6 command bytes for `step`, CS low
@@ -121,14 +143,19 @@ module sd_controller #(
         ST_EXTRA,     // read the extra response bytes (R7 / OCR)
         ST_TOKEN,     // CMD17: poll until the data token (or give up)
         ST_DATA,      // CMD17: 512 data bytes, then 2 CRC bytes
+        ST_WR_GAP,    // CMD24: one 0xFF before the token
+        ST_WR_TOKEN,  // CMD24: send the data token 0xFE
+        ST_WR_DATA,   // CMD24: fetch + send 512 bytes, then 2 CRC bytes
+        ST_WR_RESP,   // CMD24: read the data response (accepted?)
+        ST_WR_BUSY,   // CMD24: wait while the card programs flash (0x00)
         ST_END,       // CS high + one 0xFF
         ST_CHECK,     // judge the response, pick the next step
-        ST_READY,     // initialized: wait for a read request
+        ST_READY,     // initialized: wait for a read or write request
         ST_ERROR      // wait RETRY_US, then start over
     } state_t;
 
     typedef enum logic [2:0] {
-        STEP_CMD0, STEP_CMD8, STEP_CMD55, STEP_ACMD41, STEP_CMD58, STEP_CMD17
+        STEP_CMD0, STEP_CMD8, STEP_CMD55, STEP_ACMD41, STEP_CMD58, STEP_CMD17, STEP_CMD24
     } step_t;
 
     state_t state;
@@ -139,8 +166,9 @@ module sd_controller #(
     logic [9:0]             byteCnt;     // bytes sent/polled/received in the current state
     logic [2:0]             extraLeft;   // extra response bytes still to read
     logic [7:0]             r1;          // R1 response (0xFF = no answer)
-    logic                   dataOk;      // CMD17: the whole block arrived
-    logic [31:0]            lba;         // CMD17 argument, latched from rdLba
+    logic                   dataOk;      // CMD17: block arrived / CMD24: block stored
+    logic                   fetching;    // CMD24: wrReq sent, waiting for wrValid
+    logic [31:0]            lba;         // CMD17/CMD24 argument, latched from rdLba/wrLba
     // Extra response bytes, first byte in [31:24]. OCR bits 29:24 (reserved,
     // UHS-II, voltage switch) are never checked, hence the lint_off.
     /* verilator lint_off UNUSEDSIGNAL */
@@ -157,7 +185,8 @@ module sd_controller #(
             STEP_CMD55:  cmdFrame = {8'h77, 32'h0000_0000, 8'h01};
             STEP_ACMD41: cmdFrame = {8'h69, 32'h4000_0000, 8'h01};  // HCS: we support SDHC
             STEP_CMD58:  cmdFrame = {8'h7A, 32'h0000_0000, 8'h01};
-            default:     cmdFrame = {8'h51, arg,           8'h01};  // CMD17 READ_SINGLE_BLOCK
+            STEP_CMD17:  cmdFrame = {8'h51, arg,           8'h01};  // READ_SINGLE_BLOCK
+            default:     cmdFrame = {8'h58, arg,           8'h01};  // CMD24 WRITE_BLOCK
         endcase
     endfunction
 
@@ -197,7 +226,7 @@ module sd_controller #(
             STEP_CMD58: begin
                 checkOk  = (r1 == 8'h00) && resp[31] && resp[30]; // powered up + SDHC (CCS)
             end
-            default: begin                                        // STEP_CMD17
+            default: begin                                        // STEP_CMD17 / CMD24
                 checkOk  = (r1 == 8'h00) && dataOk;
             end
         endcase
@@ -210,7 +239,8 @@ module sd_controller #(
             STEP_CMD8:               stepErr = ERR_CMD8;
             STEP_CMD55, STEP_ACMD41: stepErr = ERR_ACMD41;
             STEP_CMD58:              stepErr = ERR_CMD58;
-            default:                 stepErr = ERR_READ;
+            STEP_CMD17:              stepErr = ERR_READ;
+            default:                 stepErr = ERR_WRITE;
         endcase
     endfunction
 
@@ -237,10 +267,15 @@ module sd_controller #(
             rdData     <= '0;
             rdValid    <= 1'b0;
             rdDone     <= 1'b0;
+            wrReq      <= 1'b0;
+            wrDone     <= 1'b0;
+            fetching   <= 1'b0;
         end else begin
             spiStart <= 1'b0;                        // defaults: pulses last 1 clock
             rdValid  <= 1'b0;
             rdDone   <= 1'b0;
+            wrReq    <= 1'b0;
+            wrDone   <= 1'b0;
             if (timer != '1) timer <= timer + 1'b1;  // free-running, saturating
 
             case (state)
@@ -275,6 +310,7 @@ module sd_controller #(
                     byteCnt   <= '0;
                     r1        <= 8'hFF;
                     dataOk    <= 1'b0;
+                    fetching  <= 1'b0;
                     if (step == STEP_CMD17) timer <= '0;   // start the data-token timeout
                     state     <= ST_SEND;
                 end
@@ -306,8 +342,9 @@ module sd_controller #(
                         if (!spiRx[7]) begin
                             // A response byte always has MSB 0.
                             r1 <= spiRx;
-                            if (step == STEP_CMD17 && spiRx == 8'h00) state <= ST_TOKEN;
-                            else if (extraLeft != 0)                  state <= ST_EXTRA;
+                            if (step == STEP_CMD17 && spiRx == 8'h00)      state <= ST_TOKEN;
+                            else if (step == STEP_CMD24 && spiRx == 8'h00) state <= ST_WR_GAP;
+                            else if (extraLeft != 0)                       state <= ST_EXTRA;
                             else                                      state <= ST_END;
                         end else if (byteCnt == 10'(R1_POLL_MAX - 1)) begin
                             state <= ST_END;   // no answer: r1 stays 0xFF
@@ -366,6 +403,87 @@ module sd_controller #(
                     end
                 end
 
+                ST_WR_GAP, ST_WR_TOKEN: begin
+                    // One 0xFF byte of gap after R1, then the data token.
+                    if (!waiting) begin
+                        spiTx    <= (state == ST_WR_GAP) ? 8'hFF : DATA_TOKEN;
+                        spiStart <= 1'b1;
+                        waiting  <= 1'b1;
+                    end else if (spiDone) begin
+                        waiting <= 1'b0;
+                        byteCnt <= '0;
+                        if (state == ST_WR_GAP) state <= ST_WR_TOKEN;
+                        else                    state <= ST_WR_DATA;
+                    end
+                end
+
+                ST_WR_DATA: begin
+                    // Bytes 0..511: ask the source for each byte, then send it.
+                    // Bytes 512, 513: CRC (0xFF, the card ignores it in SPI mode).
+                    if (!waiting) begin
+                        if (byteCnt >= 10'(BLOCK_BYTES)) begin
+                            spiTx    <= 8'hFF;
+                            spiStart <= 1'b1;
+                            waiting  <= 1'b1;
+                        end else if (!fetching) begin
+                            wrReq    <= 1'b1;
+                            fetching <= 1'b1;
+                        end else if (wrValid) begin
+                            spiTx    <= wrData;
+                            spiStart <= 1'b1;
+                            waiting  <= 1'b1;
+                            fetching <= 1'b0;
+                        end
+                    end else if (spiDone) begin
+                        waiting <= 1'b0;
+                        byteCnt <= byteCnt + 10'd1;
+                        if (byteCnt == 10'(BLOCK_BYTES + 1)) begin
+                            byteCnt <= '0;
+                            state   <= ST_WR_RESP;
+                        end
+                    end
+                end
+
+                ST_WR_RESP: begin
+                    // Data response: the first byte of the form xxx0_sss1.
+                    // sss = 010 accepted; 101 CRC error; 110 write error.
+                    if (!waiting) begin
+                        spiTx    <= 8'hFF;
+                        spiStart <= 1'b1;
+                        waiting  <= 1'b1;
+                    end else if (spiDone) begin
+                        waiting <= 1'b0;
+                        byteCnt <= byteCnt + 10'd1;
+                        if ((spiRx & 8'h11) == 8'h01) begin
+                            if (spiRx[3:1] == 3'b010) begin
+                                timer <= '0;           // start the busy timeout
+                                state <= ST_WR_BUSY;
+                            end else begin
+                                state <= ST_END;       // rejected: dataOk stays 0
+                            end
+                        end else if (byteCnt == 10'(R1_POLL_MAX - 1)) begin
+                            state <= ST_END;           // no response
+                        end
+                    end
+                end
+
+                ST_WR_BUSY: begin
+                    // The card holds MISO low (reads 0x00) while it programs flash.
+                    if (!waiting) begin
+                        spiTx    <= 8'hFF;
+                        spiStart <= 1'b1;
+                        waiting  <= 1'b1;
+                    end else if (spiDone) begin
+                        waiting <= 1'b0;
+                        if (spiRx != 8'h00) begin
+                            dataOk <= 1'b1;            // stored
+                            state  <= ST_END;
+                        end else if (timer >= TIMER_WIDTH'(WRITE_CLKS)) begin
+                            state <= ST_END;           // stuck busy
+                        end
+                    end
+                end
+
                 ST_END: begin
                     if (!waiting) begin
                         sdCs     <= 1'b1;      // deselect, then 8 more clocks
@@ -390,6 +508,9 @@ module sd_controller #(
                     end else if (step == STEP_CMD17) begin
                         rdDone <= 1'b1;             // block delivered
                         state  <= ST_READY;
+                    end else if (step == STEP_CMD24) begin
+                        wrDone <= 1'b1;             // block stored
+                        state  <= ST_READY;
                     end else begin
                         if (step == STEP_CMD8) timer <= '0;  // start the ACMD41 timeout
                         step  <= nextStep;
@@ -402,6 +523,10 @@ module sd_controller #(
                     if (rdStart) begin
                         lba   <= rdLba;
                         step  <= STEP_CMD17;
+                        state <= ST_ISSUE;
+                    end else if (wrStart) begin
+                        lba   <= wrLba;
+                        step  <= STEP_CMD24;
                         state <= ST_ISSUE;
                     end
                 end

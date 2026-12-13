@@ -35,6 +35,13 @@ module top (
     logic [5:0] color;
     logic [1:0] fileSelect = 2'd0;   // which save file (canvas) is active
 
+    // SD save: canvas host port <-> sd_saver (declared here: used by the canvas below)
+    logic       saveBusy;
+    logic       pixReq, pixValid;
+    logic [7:0] pixX, pixY;
+    logic [5:0] pixColor;
+    logic [1:0] saveFile = 2'd0;    // canvas being saved (fixed during the save)
+
     //outputs to the display
     logic [5:0] rgb;
     logic hsync, vsync;
@@ -69,7 +76,9 @@ module top (
 
     pattern_gen screen(.clk(pixclk), .rst(rst), .cursorX(cursorX),
                         .cursorY(cursorY), .color(color), .thiccness(thiccness),
-                        .valid(valid), .row(row), .col(col), .rgb(rgb), .file(fileSelect));
+                        .valid(valid), .row(row), .col(col), .rgb(rgb), .file(fileSelect),
+                        .hostReq(pixReq), .hostWe(1'b0), .hostFile(saveFile), .hostX(pixX),
+                        .hostY(pixY), .hostWdata(6'd0), .hostAck(pixValid), .hostRdata(pixColor));
 
     vga myvga(.pixclk(pixclk), .valid(valid), .row(row), .col(col), .vsync(vsync), .hsync(hsync));
     // Register every VGA output so the pins change once, cleanly, on each pixel
@@ -92,8 +101,9 @@ module top (
     buttonPress #(.CLK_HZ(25_175_000)) fileBtn(.clk(pixclk), .btn_raw(buttons[1]),
                         .pressed(nextFile));
 
+    // No file switching while a save runs: the save reads the file it started on.
     always_ff @(posedge pixclk) begin
-        if (nextFile)
+        if (nextFile && !saveBusy)
             fileSelect <= (fileSelect == LAST_FILE) ? 2'd0 : fileSelect + 2'd1;
     end
 
@@ -102,28 +112,33 @@ module top (
     // and reads 512-byte blocks for fat32_locator, which finds the FAT32
     // filesystem. Status on the onboard RGB LED:
     //   blue = working, green = card ready AND all 16 DRAWxx.BMP files found,
-    //   red blinks = error, count = stage (1-5 card, 6-9 filesystem/files).
+    //   red blinks = error, count = stage (1-5 card, 6-9 filesystem/files,
+    //   10 write failed).
     logic        sdReady;
     logic [3:0]  sdErr;
     logic        sdRdStart, sdRdValid, sdRdDone;
     logic [31:0] sdRdLba;
     logic [7:0]  sdRdData;
+    logic        sdWrStart, sdWrReq, sdWrValid, sdWrDone;
+    logic [31:0] sdWrLba;
+    logic [7:0]  sdWrData;
 
     sd_controller #(.CLK_HZ(25_175_000)) sd (
         .clk(pixclk), .rst(rst),
         .sdCs(sdCs), .sdSck(sdSck), .sdMosi(sdMosi), .sdMiso(sdMiso),
         .ready(sdReady), .errCode(sdErr),
         .rdStart(sdRdStart), .rdLba(sdRdLba), .rdData(sdRdData),
-        .rdValid(sdRdValid), .rdDone(sdRdDone));
+        .rdValid(sdRdValid), .rdDone(sdRdDone),
+        .wrStart(sdWrStart), .wrLba(sdWrLba), .wrReq(sdWrReq), .wrData(sdWrData),
+        .wrValid(sdWrValid), .wrDone(sdWrDone));
 
     // Filesystem: finds DRAW01..DRAW16.BMP and keeps each file's first
-    // sector in a table. The geometry and the table are not used yet
-    // (saving and loading use them in the next steps).
+    // sector in a table (looked up with slotSel).
     logic        fsReady;
     logic [3:0]  fsErr;
     logic [31:0] fsDataStart, fsRootCluster;
     logic [7:0]  fsSecPerClus;
-    logic [3:0]  slotSel = 4'd0;   // which DRAWxx file to look up (step 5+)
+    logic [3:0]  slotSel;           // which DRAWxx file to look up
     logic [31:0] slotLba;
 
     fat32_locator #(.CLK_HZ(25_175_000)) fat (
@@ -134,14 +149,42 @@ module top (
         .secPerClus(fsSecPerClus), .rootCluster(fsRootCluster),
         .slotSel(slotSel), .slotLba(slotLba));
 
-    // A card error (1-5) comes first: while the card is down, the
+    // SD step 6: buttons[0] saves the canvas on screen, file f (0..2), into
+    // DRAW0(f+1).BMP. Accepted only while the files are found (LED green)
+    // and no save is running. (Steps 7-8 add loading and automatic saves.)
+    // The pixels come from the canvas host port (phase 2 of its memory slot).
+    logic saveBtn;
+    buttonPress #(.CLK_HZ(25_175_000)) saveButton(.clk(pixclk), .btn_raw(buttons[0]),
+                        .pressed(saveBtn));
+
+
+    // The slot table answers one clock after slotSel, so slotSel follows the
+    // file on screen all the time and slotLba is ready when the button comes.
+    assign slotSel = {2'b00, fileSelect};
+    always_ff @(posedge pixclk)
+        if (saveBtn && fsReady && !saveBusy) saveFile <= fileSelect;
+
+    sd_saver saver (
+        .clk(pixclk), .rst(rst),
+        .start(saveBtn && fsReady), .fileLba(slotLba),
+        .busy(saveBusy),
+        /* verilator lint_off PINCONNECTEMPTY */
+        .done(), .failed(),     // the LED shows the result (green / error 10)
+        /* verilator lint_on PINCONNECTEMPTY */
+        .sdReady(sdReady), .sdErr(sdErr),
+        .wrStart(sdWrStart), .wrLba(sdWrLba), .wrReq(sdWrReq), .wrData(sdWrData),
+        .wrValid(sdWrValid), .wrDone(sdWrDone),
+        .pixReq(pixReq), .pixX(pixX), .pixY(pixY), .pixValid(pixValid), .pixColor(pixColor));
+
+    // A card error (1-5, 10) comes first: while the card is down, the
     // filesystem error (if any) is stale.
     logic [3:0] statusErr;
     assign statusErr = (sdErr != 4'd0) ? sdErr : fsErr;
 
+    // Green = files found and idle; blue while a save runs.
     logic ledR, ledG, ledB;
     sd_status_led #(.CLK_HZ(25_175_000)) sdLed (
-        .clk(pixclk), .rst(rst), .ready(fsReady), .errCode(statusErr),
+        .clk(pixclk), .rst(rst), .ready(fsReady && !saveBusy), .errCode(statusErr),
         .red(ledR), .green(ledG), .blue(ledB));
 
     // The LED pins (39-41) are current-sink outputs that only work through

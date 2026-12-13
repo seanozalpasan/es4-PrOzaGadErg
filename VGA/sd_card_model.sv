@@ -3,13 +3,15 @@
 // The whole file is skipped by synthesis (yosys defines SYNTHESIS), because it
 // uses delays and other simulation-only constructs.
 //
-// What it does (block write comes in a later step):
+// What it does:
 //   CMD0 (CRC 0x95 checked), CMD8 (CRC 0x87 checked, echoes the check pattern),
 //   CMD55 + ACMD41 (busy for `acmd41BusyRounds` rounds, then ready),
 //   CMD58 (OCR with power-up and CCS bits),
 //   CMD17 single-block read: `readDelayBytes` x 0xFF, token 0xFE, 512 bytes, 2 CRC.
+//   CMD24 single-block write: waits for token 0xFE, takes 512 bytes + 2 CRC,
+//         answers 0x05 (accepted), then busy (0x00) for `writeBusyBytes` bytes.
 //   Anything else -> "illegal command".
-// Sectors: up to MAX_SECTORS sectors can hold data (set with setByte);
+// Sectors: up to MAX_SECTORS sectors can hold data (setByte or CMD24);
 // every other sector reads as all zeros.
 // It answers each command after one 0xFF byte (NCR = 1), like a fast card.
 //
@@ -35,6 +37,9 @@ module sd_card_model (
     int readDelayBytes    = 3;   // 0xFF bytes before the data token
     bit readErrorToken    = 0;   // 1 = CMD17 answers with error token 0x08
     bit readNoToken       = 0;   // 1 = CMD17 never sends a token (all 0xFF)
+    int writeBusyBytes    = 20;  // bytes of 0x00 (busy) after accepting a block
+    bit writeReject       = 0;   // 1 = data response "write error" (0x0D)
+    bit writeStuckBusy    = 0;   // 1 = busy forever after a block
 
     // ---------------- statistics (read by the testbench) ----------------
     int  highClocksBeforeCmd0 = 0;   // SCK edges with CS high before the first CMD0
@@ -42,6 +47,8 @@ module sd_card_model (
     int  cmdCount [0:63];            // how many times each command index arrived
     bit  hcsSeen              = 0;   // ACMD41 argument had the HCS bit (30) set
     logic [31:0] lastReadLba  = 0;   // argument of the last CMD17
+    logic [31:0] lastWriteLba = 0;   // argument of the last CMD24
+    int  blocksWritten        = 0;   // blocks accepted and stored
     int  crcErrors            = 0;   // CMD0/CMD8 frames with a wrong CRC
 
     // ---------------- card state ----------------
@@ -56,6 +63,13 @@ module sd_card_model (
     logic [7:0] cmd [0:5];            // command frame being collected
     int         cmdIdx  = 0;          // 0 = waiting for a start byte (01xxxxxx)
 
+    // CMD24 data phase: 0 = not writing, 1 = waiting for the 0xFE token,
+    // 2 = receiving 512 data bytes, 3 = receiving the 2 CRC bytes.
+    int          wrPhase = 0;
+    int          wrCount = 0;
+    logic [31:0] wrLba   = 0;
+    logic [7:0]  wrBuf [0:511];
+
     localparam int QSIZE = 1024;
     logic [7:0] queue [0:QSIZE-1];    // response bytes waiting to go out
     int         qHead = 0, qTail = 0;
@@ -69,7 +83,7 @@ module sd_card_model (
 
     // ---------------- sector storage ----------------
     // A small table: slot k holds sector sectorLba[k] (if sectorUsed[k]).
-    localparam int MAX_SECTORS = 64;
+    localparam int MAX_SECTORS = 256;
     logic [31:0] sectorLba  [0:MAX_SECTORS-1];
     bit          sectorUsed [0:MAX_SECTORS-1];
     logic [7:0]  sectorData [0:MAX_SECTORS*512-1];
@@ -117,7 +131,7 @@ module sd_card_model (
         busyLeft = acmd41BusyRounds;
         rxBits = 0; cmdIdx = 0; qHead = 0; qTail = 0; curOut = 8'hFF; misoOut = 1;
         highClocksBeforeCmd0 = 0; minInitPeriodNs = 1.0e9; lastRise = -1.0;
-        hcsSeen = 0; crcErrors = 0;
+        hcsSeen = 0; crcErrors = 0; wrPhase = 0; blocksWritten = 0;
         for (int i = 0; i < 64; i++) cmdCount[i] = 0;
     endtask
 
@@ -212,12 +226,48 @@ module sd_card_model (
                     end
                 end
             end
+            6'd24: begin
+                lastWriteLba = arg;
+                if (idle) push(r1() | 8'h04);   // not initialized
+                else begin
+                    push(8'h00);                // R1: accepted, now send the data
+                    wrLba   = arg;
+                    wrPhase = 1;
+                end
+            end
             default: push(r1() | 8'h04);        // illegal command
         endcase
     endtask
 
+    // A byte of the CMD24 data phase arrived.
+    task automatic writeByte(input logic [7:0] b);
+        case (wrPhase)
+            1: if (b == 8'hFE) begin wrPhase = 2; wrCount = 0; end   // 0xFF = gap
+            2: begin
+                wrBuf[wrCount] = b;
+                wrCount++;
+                if (wrCount == 512) begin wrPhase = 3; wrCount = 0; end
+            end
+            default: begin   // 3: CRC bytes (ignored)
+                wrCount++;
+                if (wrCount == 2) begin
+                    wrPhase = 0;
+                    if (writeReject) push(8'h0D);       // data response: write error
+                    else begin
+                        for (int i = 0; i < 512; i++) setByte(wrLba, i, wrBuf[i]);
+                        blocksWritten++;
+                        push(8'h05);                    // data response: accepted
+                        for (int i = 0; i < (writeStuckBusy ? QSIZE - 8 : writeBusyBytes); i++)
+                            push(8'h00);                // busy
+                    end
+                end
+            end
+        endcase
+    endtask
+
     task automatic gotByte(input logic [7:0] b);
-        if (cmdIdx == 0) begin
+        if (wrPhase != 0) writeByte(b);
+        else if (cmdIdx == 0) begin
             if (b[7:6] == 2'b01) begin          // start bit 0, transmission bit 1
                 cmd[0] = b;
                 cmdIdx = 1;
@@ -257,7 +307,7 @@ module sd_card_model (
 
     // Raising CS ends any transfer: the card drops its partial byte and replies.
     always @(posedge cs) begin
-        rxBits = 0; cmdIdx = 0; qHead = 0; qTail = 0;
+        rxBits = 0; cmdIdx = 0; qHead = 0; qTail = 0; wrPhase = 0;
         curOut = 8'hFF; misoOut = 1'b1;
     end
 

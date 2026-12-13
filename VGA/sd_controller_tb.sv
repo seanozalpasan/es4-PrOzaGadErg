@@ -12,6 +12,7 @@ module sd_controller_tb;
     localparam int TIMEOUT_US = 3_000;
     localparam int RETRY_US   = 300;
     localparam int READ_TIMEOUT_US = 500;
+    localparam int WRITE_TIMEOUT_US = 500;
 
     logic clk = 0;
     logic rst = 1;
@@ -22,16 +23,23 @@ module sd_controller_tb;
     logic [31:0] rdLba = 0;
     logic [7:0] rdData;
     logic rdValid, rdDone;
+    logic wrStart = 0;
+    logic [31:0] wrLba = 0;
+    logic wrReq, wrValid = 0, wrDone;
+    logic [7:0] wrData = 0;
     int   errors = 0;
 
     sd_controller #(
         .CLK_HZ(CLK_HZ), .POWERUP_US(20),
         .ACMD41_TIMEOUT_US(TIMEOUT_US), .READ_TIMEOUT_US(READ_TIMEOUT_US),
+        .WRITE_TIMEOUT_US(WRITE_TIMEOUT_US),
         .RETRY_US(RETRY_US)
     ) dut (
         .clk(clk), .rst(rst), .sdCs(sdCs), .sdSck(sdSck), .sdMosi(sdMosi),
         .sdMiso(sdMiso), .ready(ready), .errCode(errCode),
-        .rdStart(rdStart), .rdLba(rdLba), .rdData(rdData), .rdValid(rdValid), .rdDone(rdDone));
+        .rdStart(rdStart), .rdLba(rdLba), .rdData(rdData), .rdValid(rdValid), .rdDone(rdDone),
+        .wrStart(wrStart), .wrLba(wrLba), .wrReq(wrReq), .wrData(wrData),
+        .wrValid(wrValid), .wrDone(wrDone));
 
     sd_card_model card (.cs(sdCs), .sck(sdSck), .mosi(sdMosi), .miso(sdMiso));
 
@@ -76,6 +84,51 @@ module sd_controller_tb;
         end
         if (rdDone) doneCount++;
     end
+
+    // Byte source for writes: answers each wrReq after 1..6 clocks (varying,
+    // like the canvas will) with pattern(wrSeed, n) for the n-th request.
+    logic [31:0] wrSeed = 0;
+    int wrReqCount = 0, wrDoneCount = 0;
+    always @(posedge clk) if (wrDone) wrDoneCount++;
+    initial begin
+        forever begin
+            @(posedge clk);
+            if (wrReq) begin
+                int n;
+                n = wrReqCount;
+                wrReqCount++;
+                repeat (1 + n % 6) @(posedge clk);
+                #1 wrData = pattern(wrSeed, n % 512); wrValid = 1;
+                @(posedge clk);
+                #1 wrValid = 0;
+            end
+        end
+    end
+
+    // Write one block whose bytes are pattern(lba, i); wait for wrDone or an error.
+    task automatic writeBlock(input logic [31:0] lba, output logic ok);
+        realtime t0;
+        wrReqCount = 0;
+        wrDoneCount = 0;
+        wrSeed = lba;
+        @(negedge clk);
+        wrLba = lba;
+        wrStart = 1;
+        @(negedge clk);
+        wrStart = 0;
+        t0 = $realtime;
+        while (($realtime - t0) < 5_000_000.0 && wrDoneCount == 0 && errCode == 0)
+            @(posedge clk);
+        @(posedge clk);
+        ok = (wrDoneCount == 1);
+    endtask
+
+    // The card holds pattern(lba, i) in sector lba.
+    function automatic logic cardHasPattern(input logic [31:0] lba);
+        for (int i = 0; i < 512; i++)
+            if (card.getByte(lba, i) !== pattern(lba, i)) return 0;
+        return 1;
+    endfunction
 
     // Expected content of a test sector: depends on the LBA and the offset.
     function automatic logic [7:0] pattern(input logic [31:0] lba, input int i);
@@ -232,6 +285,38 @@ module sd_controller_tb;
         waitResult(4'd0, RETRY_US + 10_000, us);
         readBlock(32'd8192, ok);
         check("card re-inserted: ready and reads work", ok && blockMatches(32'd8192));
+
+        // ---- 8. Block writes (CMD24) ----
+        readBlock(32'd0, ok);                   // make sure we're ready
+        writeBlock(32'd34928, ok);
+        check("write: wrDone once, card stored the block", ok && card.blocksWritten == 1);
+        check("write: exactly 512 byte requests", wrReqCount == 512);
+        check("write: card holds exactly the bytes sent", cardHasPattern(32'd34928));
+        check("write: CMD24 argument = LBA", card.lastWriteLba == 32'd34928);
+        #1;
+        check("write: ready again, CS high, no error", ready && sdCs && errCode == 0);
+        readBlock(32'd34928, ok);
+        check("write then read back: same data", ok && blockMatches(32'd34928));
+        card.writeBusyBytes = 300;              // slow flash: long busy time
+        writeBlock(32'd34929, ok);
+        check("write with a long busy time: ok", ok && cardHasPattern(32'd34929));
+        card.writeBusyBytes = 20;
+
+        card.writeReject = 1;                   // card says "write error"
+        writeBlock(32'd34930, ok);
+        check("rejected write: no wrDone, errCode 10, not ready", !ok && errCode == 4'd10 && !ready);
+        check("rejected write: nothing stored", card.getByte(32'd34930, 0) == 8'h00);
+        card.writeReject = 0;
+        waitResult(4'd0, RETRY_US + 10_000, us);
+        check("after a write error: re-init, ready", ready && errCode == 0);
+
+        card.writeStuckBusy = 1;                // never finishes programming
+        writeBlock(32'd34931, ok);
+        check("card stuck busy: times out with errCode 10", !ok && errCode == 4'd10);
+        card.writeStuckBusy = 0;
+        waitResult(4'd0, RETRY_US + 10_000, us);
+        writeBlock(32'd34932, ok);
+        check("after recovery: writes work again", ok && cardHasPattern(32'd34932));
 
         if (errors == 0) $display("ALL TESTS PASSED");
         else             $display("%0d TEST(S) FAILED", errors);

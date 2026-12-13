@@ -41,7 +41,12 @@ module fat32_locator_tb;
                     .READ_TIMEOUT_US(500), .RETRY_US(RETRY_US)) sd (
         .clk(clk), .rst(rst), .sdCs(sdCs), .sdSck(sdSck), .sdMosi(sdMosi),
         .sdMiso(sdMiso), .ready(sdReady), .errCode(sdErr),
-        .rdStart(rdStart), .rdLba(rdLba), .rdData(rdData), .rdValid(rdValid), .rdDone(rdDone));
+        .rdStart(rdStart), .rdLba(rdLba), .rdData(rdData), .rdValid(rdValid), .rdDone(rdDone),
+        // no writes in this test
+        .wrStart(1'b0), .wrLba(32'd0), .wrData(8'd0), .wrValid(1'b0),
+        /* verilator lint_off PINCONNECTEMPTY */
+        .wrReq(), .wrDone());
+        /* verilator lint_on PINCONNECTEMPTY */
 
     fat32_locator #(.CLK_HZ(CLK_HZ), .RETRY_US(RETRY_US)) dut (
         .clk(clk), .rst(rst), .sdReady(sdReady), .sdErr(sdErr),
