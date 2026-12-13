@@ -1,81 +1,182 @@
-// Canvas area: 480x360 screen pixels, drawn as 2x2 blocks -> a 240x180 grid.
+// Canvas: 480x360 screen pixels starting at screen column 80, drawn as 2x2
+// blocks -> a 240x180 grid. Three save files are kept in SPRAM; the active
+// one is shown, and the brush (pen always down) paints into it.
 //
-// STEP 1 BASELINE (temporary): no memory yet. The canvas is plain white and
-// the brush (a filled circle of radius thiccness+1 around the cursor) is drawn
-// live in the selected color, so the cursor/color/thickness knobs can be checked.
-// Strokes do NOT stay yet. Step 2 replaces the white background with the SPRAM
-// canvas memory (3 save files, pen always down); the brush test below stays.
+// ---------------------------------------------------------------- memory ---
+// The iCE40UP5K's block RAM (120 Kbit) can't hold even one 240x180x6-bit
+// canvas (253 Kbit), so the canvases live in the four SPRAM blocks
+// (SB_SPRAM256KA, each 16K words x 16 bits = 1 Mbit total).
 //
-// Why the RAM was removed for now: ramdp asked for 129,600 x 6 bits of block
-// RAM, but the iCE40UP5K has only 30 x 4 Kbit = 120 Kbit of it. Place-and-route
-// failed ("no BELs remaining ... ICESTORM_RAM"), so no new bitstream was built.
+// Packing: 2 grid pixels per 16-bit word, one per BYTE:
+//     word[15:8] = pixel 1 (odd gx)    word[7:0] = pixel 0 (even gx)
+//     (bits [15:14] and [7:6] are unused)
+// SPRAM's MASKWREN writes 4-bit nibbles separately, so a byte-aligned pixel
+// can be written on its own, without a read-modify-write.
 //
-// Timing: the old brush test (subtract, two 11x11 multiplies, add, compare)
-// took ~60 ns, longer than one 39.7 ns pixel clock. Now:
-//   - The radius is at most 8, so if |dx| >= 8 or |dy| >= 8 the pixel is
-//     outside the brush and no math is needed. Otherwise |dx|,|dy| fit in
-//     3 bits and their squares come from a tiny lookup (no multipliers).
-//   - The work is split over LATENCY = 1 pipeline register. The parent must
-//     therefore give us the column LATENCY pixels AHEAD of the one being
-//     drawn (pattern_gen passes col - (80 - LATENCY)), so rgbc lines up.
+// Size: 120 words per grid row x 180 rows = 21,600 words per file;
+// 3 files = 64,800 words, which fits in 4 x 16,384 = 65,536.
+// Word address = file*21600 + gy*120 + gx/2. Its top 2 bits pick the SPRAM
+// block, and the low 14 bits are the address inside that block.
+//
+// Colors are stored INVERTED (~color), so an all-zero memory shows as white.
+//
+// --------------------------------------------------------------- schedule ---
+// SPRAM has one port: each clock it can read OR write. One word covers
+// 4 screen columns (2 grid pixels x 2 screen pixels each), so the memory
+// works in repeating 4-clock slots, one word per slot:
+//     phase 0: read the word
+//     phase 1: latch it for the display (DATAOUT goes undefined after a
+//              write, so it must be saved first); write pixel 0 if in brush
+//     phase 2: (idle)
+//     phase 3: write pixel 1 if in brush
+// The memory side therefore runs MEM_AHEAD = 2 columns ahead of the pixel
+// being displayed, so the latched word is ready exactly when it is needed.
+// The brush test (2-clock pipeline) runs BRUSH_AHEAD = 4 columns ahead, so
+// its answer for a pixel arrives in that pixel's write phase.
+// New strokes appear on screen from the next frame (16 ms), since a word is
+// read before it is written.
+//
+// The active file only changes at the start of a frame, so one frame never
+// shows the top of one file and the bottom of another.
 
-module canvas #(
-    parameter int LATENCY = 1            // clocks from colc/rowc to rgbc
-) (
+module canvas (
     input  logic       clk,
-    /* verilator lint_off UNUSEDSIGNAL */
-    input  logic [1:0] file,             // used again in step 2 (save file)
-    input  logic [9:0] rowc,             // screen row inside the canvas (0..359); bit 0 unused (2x2 blocks)
-    input  logic [9:0] colc,             // screen col inside the canvas, LATENCY px ahead; bit 0 unused
-    /* verilator lint_on UNUSEDSIGNAL */
+    input  logic [1:0] file,             // selected save file 0..2 (from top)
+    input  logic [9:0] row,              // screen row (raw VGA counter)
+    input  logic [9:0] col,              // screen col (raw VGA counter)
     input  logic [5:0] color,            // brush color (RRGGBB)
     input  logic [9:0] cursorX, cursorY, // brush center on the 240x180 grid
     input  logic [2:0] thiccness,        // brush radius - 1 (radius 1..8)
-    output logic [5:0] rgbc
+    output logic [5:0] rgbc              // color of the canvas pixel at (row, col)
 );
 
-    localparam logic [5:0] WHITE = 6'b111111;
+    localparam logic [9:0]  CANVAS_X0      = 10'd80;    // left edge (screen col)
+    localparam logic [9:0]  CANVAS_W_PX    = 10'd480;   // width in screen pixels
+    localparam logic [9:0]  CANVAS_H_PX    = 10'd360;   // height in screen pixels
+    localparam logic [15:0] WORDS_PER_FILE = 16'd21600; // 120 words x 180 rows
+    localparam int          MEM_AHEAD      = 2;         // memory column lead (see schedule)
+    localparam int          BRUSH_AHEAD    = MEM_AHEAD + 2; // + brush pipeline depth
 
-    // Grid position of this pixel (each grid cell is 2x2 screen pixels).
-    logic [9:0] gx, gy;
-    assign gx = {1'b0, colc[9:1]};
-    assign gy = {1'b0, rowc[9:1]};
+    // ------------------------------------------------ active file ---------
+    logic [1:0] fileQ = 2'd0;
+    always_ff @(posedge clk)
+        if (row == 10'd0 && col == 10'd0)   // start of a frame
+            fileQ <= file;
 
-    // |a - b| for 10-bit values. Both differences are computed side by side
-    // and one is picked, so the carry chains run in parallel, not in series.
+    // ------------------------------------------------ column counters -----
+    // Canvas-relative columns, ahead of the displayed one (col - CANVAS_X0).
+    // They are registers, so they are computed from LAST clock's col: hence
+    // the extra "+ 1". Before the canvas they wrap to large values (>= 480),
+    // which simply count as "outside the canvas".
+    logic [9:0] mcol, bcol, mrow;
+    always_ff @(posedge clk) begin
+        mcol <= col - (CANVAS_X0 - 10'(MEM_AHEAD) - 10'd1);   // = displayed + MEM_AHEAD
+        bcol <= col - (CANVAS_X0 - 10'(BRUSH_AHEAD) - 10'd1); // = displayed + BRUSH_AHEAD
+        mrow <= row;   // row only changes at col 0, far from the canvas
+    end
+
+    logic [1:0] phase;
+    assign phase = mcol[1:0];
+
+    logic memValid;   // memory column/row are inside the canvas
+    assign memValid = (mcol < CANVAS_W_PX) && (mrow < CANVAS_H_PX);
+
+    // ------------------------------------------------ brush test ----------
+    // Same math as step 1, on the brush column. Radius <= 8, so a pixel with
+    // |dx| >= 8 or |dy| >= 8 is never in the brush; otherwise |dx|,|dy| < 8
+    // and their squares come from a small lookup instead of multipliers.
+    logic [9:0] gxB, gyB;
+    assign gxB = {1'b0, bcol[9:1]};
+    assign gyB = {1'b0, row[9:1]};
+
+    // |a - b|: both differences side by side, then pick one (parallel carry chains).
     function automatic logic [9:0] absDiff(input logic [9:0] a, input logic [9:0] b);
         absDiff = (a >= b) ? a - b : b - a;
     endfunction
 
-    // ---- Stage 1: distances, clamped to "near" (0..7) or "far" ----
-    logic [9:0] adx, ady;
-    assign adx = absDiff(cursorX, gx);
-    assign ady = absDiff(cursorY, gy);
+    function automatic logic [5:0] sq3(input logic [2:0] v);
+        sq3 = 6'(v) * 6'(v);
+    endfunction
 
-    logic [2:0] dxNear, dyNear;          // |dx|, |dy| when < 8
-    logic       far;                     // |dx| >= 8 or |dy| >= 8: never in the brush
+    // Stage 1 (register): clamped distances.
+    logic [9:0] adx, ady;
+    assign adx = absDiff(cursorX, gxB);
+    assign ady = absDiff(cursorY, gyB);
+
+    logic [2:0] dxNear, dyNear;
+    logic       far;
     always_ff @(posedge clk) begin
         dxNear <= adx[2:0];
         dyNear <= ady[2:0];
         far    <= (adx[9:3] != 7'd0) || (ady[9:3] != 7'd0);
     end
 
-    // ---- Stage 2: dx^2 + dy^2 < radius^2 with small numbers only ----
-    // Squares of 0..7 are at most 49 (6 bits); synthesis turns this into LUTs.
-    function automatic logic [5:0] sq3(input logic [2:0] v);
-        sq3 = 6'(v) * 6'(v);
-    endfunction
-
-    logic [6:0] dist2;                   // at most 49 + 49 = 98
-    logic [6:0] radius2;                 // radius = thiccness + 1 -> 1..64
+    // Stage 2 (register): dx^2 + dy^2 < radius^2.
+    logic [6:0] dist2, radius, radius2;
     assign dist2   = 7'(sq3(dxNear)) + 7'(sq3(dyNear));
-    logic [6:0] radius;
     assign radius  = 7'(thiccness) + 7'd1;
     assign radius2 = 7'(radius * radius);
 
-    logic inBrush;
-    assign inBrush = !far && (dist2 < radius2);
+    logic inBrushQ;   // in brush, for the pixel at mcol this clock
+    always_ff @(posedge clk)
+        inBrushQ <= !far && (dist2 < radius2);
 
-    assign rgbc = inBrush ? color : WHITE;
+    // ------------------------------------------------ address -------------
+    // Start of the current grid row in memory, recomputed every clock but
+    // only changing once per row. gy*120 = gy*128 - gy*8 (shifts, no multiplier).
+    logic [7:0]  gyM;
+    logic [15:0] fileBase, rowBase;
+    assign gyM = mrow[8:1];
+
+    always_comb
+        case (fileQ)
+            2'd1:    fileBase = WORDS_PER_FILE;
+            2'd2:    fileBase = WORDS_PER_FILE * 16'd2;
+            default: fileBase = 16'd0;
+        endcase
+
+    always_ff @(posedge clk)
+        rowBase <= fileBase + {1'b0, gyM, 7'd0} - {5'd0, gyM, 3'd0};
+
+    logic [15:0] addr;   // word for the current slot (constant during the slot)
+    assign addr = rowBase + {8'd0, mcol[9:2]};
+
+    // ------------------------------------------------ SPRAM ---------------
+    logic        we;                    // write this clock
+    logic [3:0]  mask;                  // which nibbles (= which pixel) to write
+    logic [15:0] wdata;
+    assign we    = memValid && inBrushQ && (phase == 2'd1 || phase == 2'd3);
+    assign mask  = (phase == 2'd1) ? 4'b0011 : 4'b1100;   // pixel 0 : pixel 1
+    assign wdata = {2'b00, ~color, 2'b00, ~color};        // same byte for either pixel
+
+    logic [15:0] dout [0:3];
+    for (genvar b = 0; b < 4; b++) begin : bank
+        SB_SPRAM256KA spram (
+            .ADDRESS    (addr[13:0]),
+            .DATAIN     (wdata),
+            .MASKWREN   (mask),
+            .WREN       (we && addr[15:14] == 2'(b)),   // only the block that holds this word
+            .CHIPSELECT (1'b1),                         // all blocks read every clock; one is used
+            .CLOCK      (clk),
+            .STANDBY    (1'b0),
+            .SLEEP      (1'b0),
+            .POWEROFF   (1'b1),                         // active low: 1 = powered on
+            .DATAOUT    (dout[b])
+        );
+    end
+
+    // ------------------------------------------------ display -------------
+    logic [1:0]  readBank;   // which block the phase-0 read came from
+    logic [15:0] dispWord;   // word being displayed (2 grid pixels)
+    always_ff @(posedge clk) begin
+        if (phase == 2'd0) readBank <= addr[15:14];
+        if (phase == 2'd1) dispWord <= dout[readBank];
+    end
+
+    // The displayed column is mcol - 2. Screen columns 4k, 4k+1 show pixel 0
+    // (mcol phase 2, 3); columns 4k+2, 4k+3 show pixel 1 (mcol phase 0, 1).
+    logic [5:0] stored;
+    assign stored = mcol[1] ? dispWord[5:0] : dispWord[13:8];
+    assign rgbc   = ~stored;   // stored inverted, so 0 = white
 
 endmodule

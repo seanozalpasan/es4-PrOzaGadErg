@@ -18,13 +18,9 @@ module pattern_gen (
 
     hudLeftSide lbar(.rowl(row), .coll(col), .rgbl(rgbl), .file(file));
     hudRightSide rbar(.rowr(row), .colr(col), .rgbr(rgbr), .fillcol(color), .thiccness(thiccness));
-    // The canvas is pipelined: its rgbc answer comes CANVAS_LATENCY clocks
-    // after it sees a column. So it is given the column that many pixels
-    // ahead (col - 80 + CANVAS_LATENCY), and its answer lands on time.
-    // The canvas' left edge is screen column 80.
-    localparam int CANVAS_LATENCY = 1;
-    canvas #(.LATENCY(CANVAS_LATENCY)) canva(.clk(clk), .file(file), .rowc(row),
-                .colc(col - 10'(80 - CANVAS_LATENCY)), .rgbc(rgbc),
+    // The canvas gets the raw screen row/col: it is pipelined internally and
+    // works ahead of the beam itself, so rgbc is already lined up with (row, col).
+    canvas canva(.clk(clk), .file(file), .row(row), .col(col), .rgbc(rgbc),
                 .color(color), .cursorX(cursorX), .cursorY(cursorY), .thiccness(thiccness));
 
 
