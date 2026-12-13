@@ -14,6 +14,7 @@ module top (
     logic [9:0] row, col, cursorXRaw, cursorYRaw, cursorX, cursorY;
     logic [2:0] thiccness, thiccnessRaw;
     logic [5:0] color;
+    logic [1:0] fileSelect = 2'd0;   // which save file (canvas) is active
 
     //outputs to the display
     logic [5:0] rgb;
@@ -62,13 +63,19 @@ module top (
         VSYNC <= ~vsync;
     end
 
-    logic [1:0] fileSelect;
+    // Save-file select: buttons[1] steps 0 -> 1 -> 2 -> 0 (three canvases).
+    // The button goes through buttonPress (synchronize + debounce) and
+    // fileSelect updates on pixclk, so it can never change mid-pixel. The
+    // button is NOT used as a clock: it bounces, and it is unrelated to pixclk.
+    localparam logic [1:0] LAST_FILE = 2'd2;
 
-    always_ff @(negedge buttons[1]) begin
-        if(fileSelect == 2'b10)
-            fileSelect <= 2'b00;
-        else
-            fileSelect <= fileSelect + 2'b01;
+    logic nextFile;
+    buttonPress #(.CLK_HZ(25_175_000)) fileBtn(.clk(pixclk), .btn_raw(buttons[1]),
+                        .pressed(nextFile));
+
+    always_ff @(posedge pixclk) begin
+        if (nextFile)
+            fileSelect <= (fileSelect == LAST_FILE) ? 2'd0 : fileSelect + 2'd1;
     end
 
 endmodule
