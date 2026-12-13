@@ -1,4 +1,7 @@
-module saveFileIcon (
+// SHIFT = log2(screen pixels per bitmap pixel): 2 -> 64 px icon, 1 -> 32 px.
+module saveFileIcon #(
+    parameter int SHIFT = 2
+) (
     input  logic [5:0] row,
     input  logic [5:0] col,
     output logic pixel
@@ -30,7 +33,7 @@ module saveFileIcon (
     end
 
     always_comb begin
-        pixel = bitmap[row >> 2][15 - (col >> 2)];
+        pixel = bitmap[4'(row >> SHIFT)][4'd15 - 4'(col >> SHIFT)];
     end
 
 endmodule

@@ -6,6 +6,11 @@ module pattern_gen (
     input logic [5:0] color,
     input logic [2:0] thiccness,
     input logic [1:0] file,
+    input logic penDown,         // 0 = the brush doesn't paint (SD load running)
+    // left HUD (hudLeftSide.sv): highlighted slot, icons shown, status color
+    input logic [3:0] hudSlot,
+    input logic [4:0] hudNum,
+    input logic [5:0] hudStatus,
     output logic [5:0] rgb,
 
     // canvas host port (SD card save/load), passed straight to canvas.sv
@@ -27,13 +32,14 @@ module pattern_gen (
     logic [1:0] regionh;
     logic [1:0] regionv;
 
-    hudLeftSide lbar(.rowl(row), .coll(col), .rgbl(rgbl), .file(file));
+    hudLeftSide lbar(.rowl(row), .coll(col), .rgbl(rgbl), .selected(hudSlot),
+                     .numShown(hudNum), .status(hudStatus));
     hudRightSide rbar(.rowr(row), .colr(col), .rgbr(rgbr), .fillcol(color), .thiccness(thiccness));
     // The canvas gets the raw screen row/col: it is pipelined internally and
     // works ahead of the beam itself, so rgbc is already lined up with (row, col).
     canvas canva(.clk(clk), .rst(rst), .file(file), .row(row), .col(col), .rgbc(rgbc),
                 .color(color), .cursorX(cursorX), .cursorY(cursorY), .thiccness(thiccness),
-                .hostReq(hostReq), .hostWe(hostWe), .hostFile(hostFile), .hostX(hostX),
+                .penDown(penDown), .hostReq(hostReq), .hostWe(hostWe), .hostFile(hostFile), .hostX(hostX),
                 .hostY(hostY), .hostWdata(hostWdata), .hostAck(hostAck), .hostRdata(hostRdata));
 
 

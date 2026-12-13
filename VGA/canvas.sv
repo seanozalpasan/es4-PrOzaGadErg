@@ -68,6 +68,7 @@ module canvas (
     input  logic [5:0] color,            // brush color (RRGGBB)
     input  logic [9:0] cursorX, cursorY, // brush center on the 240x180 grid
     input  logic [2:0] thiccness,        // brush radius - 1 (radius 1..8)
+    input  logic       penDown,          // 0 = brush doesn't paint (e.g. while loading)
     output logic [5:0] rgbc,             // color of the canvas pixel at (row, col)
 
     // host port (see header)
@@ -263,7 +264,10 @@ module canvas (
     logic        we;                    // write this clock
     logic [3:0]  mask;                  // which nibbles (= which pixel) to write
     logic [15:0] wdata;
-    assign we    = memValid && inBrushQ && (phase == 2'd1 || phase == 2'd3);
+    // penDown is registered so it adds only one flip-flop input to `we`'s logic.
+    logic        penQ = 1'b1;
+    always_ff @(posedge clk) penQ <= penDown;
+    assign we    = penQ && memValid && inBrushQ && (phase == 2'd1 || phase == 2'd3);
     assign mask  = (phase == 2'd1) ? 4'b0011 : 4'b1100;   // pixel 0 : pixel 1
     assign wdata = {2'b00, ~color, 2'b00, ~color};        // same byte for either pixel
 

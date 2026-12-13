@@ -2,3 +2,6 @@ VGA/_build
 Rotary_Encoder/_build
 Lab7/_build
 .DS_Store
+# Simulation waveforms (Icarus writes dump.vcd when a testbench has $dumpvars
+# but no $dumpfile); they can be gigabytes.
+*.vcd

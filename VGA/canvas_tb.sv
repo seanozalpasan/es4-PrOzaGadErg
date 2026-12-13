@@ -31,9 +31,10 @@ module canvas_tb;
     logic [1:0] hostFile = 0;
     logic [7:0] hostX = 0, hostY = 0;
     logic [5:0] hostWdata = 0, hostRdata;
+    logic       penDown = 1;
 
     canvas dut (.clk(clk), .rst(rst), .file(file), .row(row), .col(col), .color(color),
-        .cursorX(cursorX), .cursorY(cursorY), .thiccness(thiccness), .rgbc(rgbc),
+        .cursorX(cursorX), .cursorY(cursorY), .thiccness(thiccness), .penDown(penDown), .rgbc(rgbc),
         .hostReq(hostReq), .hostWe(hostWe), .hostFile(hostFile), .hostX(hostX),
         .hostY(hostY), .hostWdata(hostWdata), .hostAck(hostAck), .hostRdata(hostRdata));
 
@@ -232,6 +233,14 @@ module canvas_tb;
             runFrame(0, 1, "");
             hostReadRandom(500, "host reads after mixed writes match");
         join
+
+        // Pen up: the brush sits on file 1 but must not paint.
+        penDown = 0;
+        cursorX = 10'd200; cursorY = 10'd30; thiccness = 3'd7; color = 6'b000011;
+        runFrame(0, 1, "");
+        runFrame(1, 1, "pen up: the brush paints nothing (model unchanged)");
+        penDown = 1;
+        cursorX = 10'd1000; cursorY = 10'd1000;
 
         // A request during the clear sweep waits for it, then reads white.
         begin

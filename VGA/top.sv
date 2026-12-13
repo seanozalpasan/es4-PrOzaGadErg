@@ -33,14 +33,35 @@ module top (
     logic [9:0] row, col, cursorXRaw, cursorYRaw, cursorX, cursorY;
     logic [2:0] thiccness, thiccnessRaw;
     logic [5:0] color;
-    logic [1:0] fileSelect = 2'd0;   // which save file (canvas) is active
+    logic [1:0] fileSelect;          // canvas file on screen (from slot_manager)
 
-    // SD save: canvas host port <-> sd_saver (declared here: used by the canvas below)
-    logic       saveBusy;
-    logic       pixReq, pixValid;
+    // Left HUD: save slots + SD status (from slot_manager and the status LED)
+    logic [3:0] hudSlot;
+    logic [4:0] hudNum;
+    logic [5:0] hudStatus;
+
+    // SD save/load <-> canvas host port (declared here: used by the canvas below)
+    logic       saveBusy, loadBusy;
+    logic       pixReq, pixValid;          // sd_saver reads pixels
     logic [7:0] pixX, pixY;
     logic [5:0] pixColor;
-    logic [1:0] saveFile = 2'd0;    // canvas being saved (fixed during the save)
+    logic       ldReq, ldAck;              // sd_loader writes pixels
+    logic [7:0] ldX, ldY;
+    logic [5:0] ldColor;
+    // With a card, saves and loads always use canvas file 0 (the working
+    // canvas: see slot_manager.sv).
+
+    logic       clrBusy, clrReq, clrAck;   // canvas_clearer writes white
+    logic [7:0] clrX, clrY;
+
+    // One canvas host port, three users; they never run at the same time
+    // (slot_manager waits for a clear, and a clear only starts when idle).
+    logic       hostAck;
+    logic [5:0] hostRdata;
+    assign pixValid = hostAck && !loadBusy && !clrBusy;
+    assign ldAck    = hostAck && loadBusy;
+    assign clrAck   = hostAck && clrBusy;
+    assign pixColor = hostRdata;
 
     //outputs to the display
     logic [5:0] rgb;
@@ -77,8 +98,15 @@ module top (
     pattern_gen screen(.clk(pixclk), .rst(rst), .cursorX(cursorX),
                         .cursorY(cursorY), .color(color), .thiccness(thiccness),
                         .valid(valid), .row(row), .col(col), .rgb(rgb), .file(fileSelect),
-                        .hostReq(pixReq), .hostWe(1'b0), .hostFile(saveFile), .hostX(pixX),
-                        .hostY(pixY), .hostWdata(6'd0), .hostAck(pixValid), .hostRdata(pixColor));
+                        .penDown(!loadBusy && !clrBusy),  // pen up while loading / clearing
+                        .hostReq(loadBusy ? ldReq : (clrBusy ? clrReq : pixReq)),
+                        .hostWe(loadBusy || clrBusy),
+                        // the clear works on the canvas on screen (file 0 with a card)
+                        .hostFile(clrBusy ? fileSelect : 2'd0),
+                        .hudSlot(hudSlot), .hudNum(hudNum), .hudStatus(hudStatus),
+                        .hostX(loadBusy ? ldX : (clrBusy ? clrX : pixX)),
+                        .hostY(loadBusy ? ldY : (clrBusy ? clrY : pixY)),
+                        .hostWdata(clrBusy ? 6'b111111 : ldColor), .hostAck(hostAck), .hostRdata(hostRdata));
 
     vga myvga(.pixclk(pixclk), .valid(valid), .row(row), .col(col), .vsync(vsync), .hsync(hsync));
     // Register every VGA output so the pins change once, cleanly, on each pixel
@@ -91,29 +119,24 @@ module top (
         VSYNC <= ~vsync;
     end
 
-    // Save-file select: buttons[1] steps 0 -> 1 -> 2 -> 0 (three canvases).
-    // The button goes through buttonPress (synchronize + debounce) and
-    // fileSelect updates on pixclk, so it can never change mid-pixel. The
-    // button is NOT used as a clock: it bounces, and it is unrelated to pixclk.
-    localparam logic [1:0] LAST_FILE = 2'd2;
-
+    // buttons[1] = next save slot (slot_manager below). The button goes
+    // through buttonPress (synchronize + debounce) and is NOT used as a clock:
+    // it bounces, and it is unrelated to pixclk.
     logic nextFile;
     buttonPress #(.CLK_HZ(25_175_000)) fileBtn(.clk(pixclk), .btn_raw(buttons[1]),
                         .pressed(nextFile));
 
-    // No file switching while a save runs: the save reads the file it started on.
-    always_ff @(posedge pixclk) begin
-        if (nextFile && !saveBusy)
-            fileSelect <= (fileSelect == LAST_FILE) ? 2'd0 : fileSelect + 2'd1;
-    end
-
     // ---------------- SD card ----------------
     // sd_controller initializes the card (retrying every second on failure)
-    // and reads 512-byte blocks for fat32_locator, which finds the FAT32
-    // filesystem. Status on the onboard RGB LED:
-    //   blue = working, green = card ready AND all 16 DRAWxx.BMP files found,
+    // and reads/writes 512-byte blocks. fat32_locator finds the DRAW01..16.BMP
+    // files. slot_manager then keeps one of the 16 drawings in the working
+    // canvas: buttons[1] saves it (if changed) and loads the next one, it is
+    // autosaved every 3 s if changed, and buttons[0] saves it right away.
+    // Status on the onboard RGB LED:
+    //   blue  = working (card start-up, loading, saving)
+    //   green = card ready, files found, drawings loaded, idle
     //   red blinks = error, count = stage (1-5 card, 6-9 filesystem/files,
-    //   10 write failed).
+    //   10 write failed, 11 a DRAWxx.BMP was not ours: skipped, canvas kept)
     logic        sdReady;
     logic [3:0]  sdErr;
     logic        sdRdStart, sdRdValid, sdRdDone;
@@ -132,60 +155,127 @@ module top (
         .wrStart(sdWrStart), .wrLba(sdWrLba), .wrReq(sdWrReq), .wrData(sdWrData),
         .wrValid(sdWrValid), .wrDone(sdWrDone));
 
+    // The read port has two users: fat32_locator (at card start-up) and
+    // sd_loader (afterwards). They never read at the same time: the loader
+    // only runs once the locator has finished (fsReady).
+    logic        fatRdStart, ldRdStart;
+    logic [31:0] fatRdLba, ldRdLba;
+    assign sdRdStart = fatRdStart | ldRdStart;
+    assign sdRdLba   = loadBusy ? ldRdLba : fatRdLba;
+
     // Filesystem: finds DRAW01..DRAW16.BMP and keeps each file's first
-    // sector in a table (looked up with slotSel).
+    // sector in a table (looked up with slotSel, answer one clock later).
     logic        fsReady;
     logic [3:0]  fsErr;
     logic [31:0] fsDataStart, fsRootCluster;
     logic [7:0]  fsSecPerClus;
-    logic [3:0]  slotSel;           // which DRAWxx file to look up
+    logic [3:0]  slotSel;
     logic [31:0] slotLba;
 
     fat32_locator #(.CLK_HZ(25_175_000)) fat (
         .clk(pixclk), .rst(rst), .sdReady(sdReady), .sdErr(sdErr),
-        .rdStart(sdRdStart), .rdLba(sdRdLba), .rdData(sdRdData),
+        .rdStart(fatRdStart), .rdLba(fatRdLba), .rdData(sdRdData),
         .rdValid(sdRdValid), .rdDone(sdRdDone),
         .fsReady(fsReady), .fsErr(fsErr), .dataStart(fsDataStart),
         .secPerClus(fsSecPerClus), .rootCluster(fsRootCluster),
         .slotSel(slotSel), .slotLba(slotLba));
 
-    // SD step 6: buttons[0] saves the canvas on screen, file f (0..2), into
-    // DRAW0(f+1).BMP. Accepted only while the files are found (LED green)
-    // and no save is running. (Steps 7-8 add loading and automatic saves.)
-    // The pixels come from the canvas host port (phase 2 of its memory slot).
-    logic saveBtn;
+    // ---- which drawing is where, and when to save / load it ----
+    logic loadStart, loadDone, loadBad, loadFailed;
+    logic saveBtn, saveStart, saveDone, saveFailed;
+    logic smBusy, sdMode;
+    logic [3:0] slot;
+
     buttonPress #(.CLK_HZ(25_175_000)) saveButton(.clk(pixclk), .btn_raw(buttons[0]),
                         .pressed(saveBtn));
 
+    // "The drawing may have changed": the brush always paints under the
+    // cursor, so only a change of cursor, color or thickness can change it.
+    logic [9:0] lastX, lastY;
+    logic [5:0] lastColor;
+    logic [2:0] lastThicc;
+    logic       edit, clrDone;
+    always_ff @(posedge pixclk) begin
+        lastX     <= cursorX;
+        lastY     <= cursorY;
+        lastColor <= color;
+        lastThicc <= thiccness;
+        edit <= (cursorX != lastX) || (cursorY != lastY) ||
+                (color != lastColor) || (thiccness != lastThicc) ||
+                clrDone;                     // a cleared canvas gets autosaved too
+    end
 
-    // The slot table answers one clock after slotSel, so slotSel follows the
-    // file on screen all the time and slotLba is ready when the button comes.
-    assign slotSel = {2'b00, fileSelect};
-    always_ff @(posedge pixclk)
-        if (saveBtn && fsReady && !saveBusy) saveFile <= fileSelect;
+    // buttons[3] (pin 36): clear the canvas on screen to white. The cursor stays where
+    // it is (it lives in the encoder counters). Only when nothing else is
+    // running, so the clear never cuts into a save or load.
+    logic clearBtn, clrStart;
+    buttonPress #(.CLK_HZ(25_175_000)) clearButton(.clk(pixclk), .btn_raw(buttons[3]),
+                        .pressed(clearBtn));
+    assign clrStart = clearBtn && !smBusy && !saveBusy && !loadBusy;
+
+    canvas_clearer clearer (
+        .clk(pixclk), .rst(rst), .start(clrStart), .busy(clrBusy), .done(clrDone),
+        .pixReq(clrReq), .pixX(clrX), .pixY(clrY), .pixAck(clrAck));
+
+    slot_manager #(.CLK_HZ(25_175_000)) slots (
+        .clk(pixclk), .rst(rst),
+        .nextBtn(nextFile), .saveBtn(saveBtn), .edit(edit), .fsReady(fsReady),
+        .clearBusy(clrBusy || clrStart),
+        .saveStart(saveStart), .loadStart(loadStart),
+        .saveBusy(saveBusy), .saveDone(saveDone), .saveFailed(saveFailed),
+        .loadBusy(loadBusy), .loadDone(loadDone), .loadBad(loadBad), .loadFailed(loadFailed),
+        .lookupSlot(slotSel), .slot(slot), .file(fileSelect),
+        .sdMode(sdMode), .busy(smBusy));
+
+    // HUD: 16 icons with a card (the selected slot highlighted), else the
+    // 3 on-chip canvases.
+    assign hudSlot = sdMode ? slot : {2'b00, fileSelect};
+    assign hudNum  = sdMode ? 5'd16 : 5'd3;
+
+    sd_loader loader (
+        .clk(pixclk), .rst(rst),
+        .start(loadStart), .fileLba(slotLba),
+        .busy(loadBusy), .done(loadDone), .badFile(loadBad), .failed(loadFailed),
+        .sdReady(sdReady), .sdErr(sdErr),
+        .rdStart(ldRdStart), .rdLba(ldRdLba), .rdData(sdRdData),
+        .rdValid(sdRdValid), .rdDone(sdRdDone),
+        .pixReq(ldReq), .pixX(ldX), .pixY(ldY), .pixColor(ldColor), .pixAck(ldAck));
 
     sd_saver saver (
         .clk(pixclk), .rst(rst),
-        .start(saveBtn && fsReady), .fileLba(slotLba),
-        .busy(saveBusy),
-        /* verilator lint_off PINCONNECTEMPTY */
-        .done(), .failed(),     // the LED shows the result (green / error 10)
-        /* verilator lint_on PINCONNECTEMPTY */
+        .start(saveStart), .fileLba(slotLba),
+        .busy(saveBusy), .done(saveDone), .failed(saveFailed),
         .sdReady(sdReady), .sdErr(sdErr),
         .wrStart(sdWrStart), .wrLba(sdWrLba), .wrReq(sdWrReq), .wrData(sdWrData),
         .wrValid(sdWrValid), .wrDone(sdWrDone),
         .pixReq(pixReq), .pixX(pixX), .pixY(pixY), .pixValid(pixValid), .pixColor(pixColor));
 
-    // A card error (1-5, 10) comes first: while the card is down, the
-    // filesystem error (if any) is stale.
-    logic [3:0] statusErr;
-    assign statusErr = (sdErr != 4'd0) ? sdErr : fsErr;
+    // A file that isn't ours was skipped: show error 11 until the next save
+    // (which rewrites a valid file).
+    logic badFileSeen = 1'b0;
+    always_ff @(posedge pixclk) begin
+        if (rst || saveStart) badFileSeen <= 1'b0;
+        else if (loadBad)     badFileSeen <= 1'b1;
+    end
 
-    // Green = files found and idle; blue while a save runs.
+    // Card errors (1-5, 10) first: while the card is down, the others are stale.
+    logic [3:0] statusErr;
+    always_comb begin
+        if      (sdErr != 4'd0) statusErr = sdErr;
+        else if (fsErr != 4'd0) statusErr = fsErr;
+        else if (badFileSeen)   statusErr = 4'd11;
+        else                    statusErr = 4'd0;
+    end
+
     logic ledR, ledG, ledB;
     sd_status_led #(.CLK_HZ(25_175_000)) sdLed (
-        .clk(pixclk), .rst(rst), .ready(fsReady && !saveBusy), .errCode(statusErr),
+        .clk(pixclk), .rst(rst),
+        .ready(fsReady && sdMode && !smBusy && !badFileSeen),
+        .errCode(statusErr),
         .red(ledR), .green(ledG), .blue(ledB));
+
+    // The HUD status bar shows the same color as the LED.
+    assign hudStatus = {ledR, ledR, ledG, ledG, ledB, ledB};
 
     // The LED pins (39-41) are current-sink outputs that only work through
     // the iCE40's LED driver. Lowest current setting: plenty bright.
