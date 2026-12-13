@@ -3,6 +3,7 @@ module pattern_gen (
     input logic [9:0] row, col, cursorX, cursorY,
     input logic [5:0] color,
     input logic [2:0] thiccness,
+    input logic [1:0] file,
     output logic [5:0] rgb
 );
 
@@ -14,7 +15,7 @@ module pattern_gen (
     logic [1:0] regionh;
     logic [1:0] regionv;
 
-    hudLeftSide lbar(.rowl(row), .coll(col), .rgbl(rgbl));
+    hudLeftSide lbar(.rowl(row), .coll(col), .rgbl(rgbl), .file(file));
     hudRightSide rbar(.rowr(row), .colr(col), .rgbr(rgbr), .fillcol(color), .thiccness(thiccness));
     canvas canva(.rowc(row), .colc(col - 10'd80), .rgbc(rgbc),
                 .color(color), .cursorX(cursorX), .cursorY(cursorY), .thiccness(thiccness));

@@ -1,6 +1,7 @@
 module top (
     input logic clk,
     input logic colorEncA, colorEncB, xEncA, xEncB, yEncA, yEncB, thiccEncA, thiccEncB,
+    input logic [3:0] buttons,
     output logic [5:0] RGB,
     output logic HSYNC,
     output logic VSYNC
@@ -9,7 +10,6 @@ module top (
     logic pixclk;
 
     mypll pll(.clock_in(clk), .clock_out(pixclk));
-
     logic valid;
     logic [9:0] row, col, cursorXRaw, cursorYRaw, cursorX, cursorY;
     logic [2:0] thiccness, thiccnessRaw;
@@ -49,7 +49,7 @@ module top (
 
     pattern_gen screen(.cursorX(cursorX), 
                         .cursorY(cursorY), .color(color), .thiccness(thiccness),
-                        .valid(valid), .row(row), .col(col), .rgb(rgb));
+                        .valid(valid), .row(row), .col(col), .rgb(rgb), .file(fileSelect));
 
     vga myvga(.pixclk(pixclk), .valid(valid), .row(row), .col(col), .vsync(vsync), .hsync(hsync));
     // Register every VGA output so the pins change once, cleanly, on each pixel
@@ -60,6 +60,15 @@ module top (
         RGB   <= rgb;
         HSYNC <= ~hsync;
         VSYNC <= ~vsync;
+    end
+
+    logic [1:0] fileSelect;
+
+    always_ff @(negedge buttons[1]) begin
+        if(fileSelect == 2'b10)
+            fileSelect <= 2'b00;
+        else 
+            fileSelect <= fileSelect + 2'b01;
     end
 
 endmodule

@@ -10,7 +10,10 @@ set_io -pullup yes yEncB 48
 set_io -pullup yes thiccEncA 4
 set_io -pullup yes thiccEncB 44
 
-
+set_io -pullup yes buttons[0] 28
+set_io -pullup yes buttons[1] 38
+set_io -pullup yes buttons[2] 42
+set_io -pullup yes buttons[3] 36
 
 # Inputs
 set_io clk 20
