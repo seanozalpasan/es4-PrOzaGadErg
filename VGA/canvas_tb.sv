@@ -1,4 +1,4 @@
-// Self-checking testbench for canvas (step 2: SPRAM canvas, 3 save files).
+// Self-checking testbench for canvas (SPRAM canvas, 3 save files, clear sweep).
 //
 // The testbench plays the VGA beam (800 x 525 clocks per frame) and keeps
 // its own model of the three files (`model`). For each scenario it sets the
@@ -8,22 +8,25 @@
 // in the pipeline would fail at every brush edge), and that files don't leak
 // into each other.
 //
-// SPRAM contents are undefined at power-up (step 3 adds a clear), so the
-// testbench zeroes the simulated SPRAM first; zero means white.
+// Real SPRAM holds random data at power-up, so the testbench fills the
+// simulated SPRAM with random words first. The clear sweep must turn all
+// three files white; a later rst must wipe existing drawings too.
 `timescale 1ns/1ps
 
 module canvas_tb;
 
     localparam logic [5:0] WHITE = 6'b111111;
+    localparam int CLEAR_CLKS = 16384;   // one word per clock, 4 blocks in parallel
 
     logic       clk = 0;
+    logic       rst = 0;
     logic [9:0] row = 0, col = 0, cursorX, cursorY;
     logic [1:0] file;
     logic [2:0] thiccness;
     logic [5:0] color, rgbc;
     int errors = 0;
 
-    canvas dut (.clk(clk), .file(file), .row(row), .col(col), .color(color),
+    canvas dut (.clk(clk), .rst(rst), .file(file), .row(row), .col(col), .color(color),
         .cursorX(cursorX), .cursorY(cursorY), .thiccness(thiccness), .rgbc(rgbc));
 
     always #5 clk = ~clk;
@@ -74,21 +77,44 @@ module canvas_tb;
         runFrame(1, f, name);
     endtask
 
-    initial begin
-        $dumpvars(0, canvas_tb);
-        for (int b = 0; b < 4; b++)
-            for (int i = 0; i < 16384; i++)
-                case (b)
-                    0: dut.bank[0].spram.mem[i] = 16'h0000;
-                    1: dut.bank[1].spram.mem[i] = 16'h0000;
-                    2: dut.bank[2].spram.mem[i] = 16'h0000;
-                    3: dut.bank[3].spram.mem[i] = 16'h0000;
-                endcase
+    task automatic modelAllWhite();
         for (int f = 0; f < 3; f++)
             for (int gy = 0; gy < 180; gy++)
                 for (int gx = 0; gx < 240; gx++)
                     model[f][gy][gx] = WHITE;
+    endtask
 
+    // Count clocks until the sweep is done; it must take CLEAR_CLKS (+1 margin).
+    task automatic waitForClear(input string name);
+        int clks = 0;
+        while (dut.clearing) begin
+            @(posedge clk); #1;
+            clks++;
+            if (clks > CLEAR_CLKS + 1) break;
+        end
+        if (!dut.clearing && clks >= CLEAR_CLKS - 1 && clks <= CLEAR_CLKS + 1)
+            $display("PASS: %s (%0d clocks)", name, clks);
+        else begin
+            $display("FAIL: %s (clearing=%b after %0d clocks)", name, dut.clearing, clks);
+            errors++;
+        end
+    endtask
+
+    initial begin
+        $dumpvars(0, canvas_tb);
+        // Power-up: random SPRAM contents (written at t = 0, before any clock).
+        for (int i = 0; i < 16384; i++) begin
+            dut.bank[0].spram.mem[i] = 16'($urandom);
+            dut.bank[1].spram.mem[i] = 16'($urandom);
+            dut.bank[2].spram.mem[i] = 16'($urandom);
+            dut.bank[3].spram.mem[i] = 16'($urandom);
+        end
+        modelAllWhite();
+
+        // The sweep runs on its own after configuration (no rst needed).
+        waitForClear("power-up sweep finishes in 16,384 clocks");
+        // The scenarios below each check a whole canvas, so they also show the
+        // random data is gone from every file.
         scenario(0,  60,  45, 3, 6'b110000, "file 0: red dot (r4) on white");
         scenario(0,  61,  45, 3, 6'b110000, "file 0: moved 1 right, stroke kept");
         scenario(1, 200, 150, 7, 6'b001100, "file 1: green dot (r8), file 0's dot NOT here");
@@ -97,6 +123,15 @@ module canvas_tb;
         scenario(2, 239, 179, 7, 6'b010101, "file 2: bottom-right corner (last word of file 2)");
         scenario(1, 200, 150, 7, 6'b001100, "file 1: unchanged by files 0 and 2");
         scenario(0, 239,   0, 4, 6'b111111, "file 0: white pen paints white");
+
+        // rst in the middle of use (e.g. the PLL losing lock) wipes all files.
+        @(posedge clk); #1 rst = 1;
+        @(posedge clk); #1 rst = 0;
+        waitForClear("rst restarts the sweep");
+        modelAllWhite();
+        scenario(0, 10, 10, 0, 6'b000000, "after rst: file 0 white except new dot");
+        scenario(1, 10, 10, 0, 6'b000000, "after rst: file 1 white except new dot");
+        scenario(2, 10, 10, 0, 6'b000000, "after rst: file 2 white except new dot");
 
         if (errors == 0) $display("ALL TESTS PASSED");
         else             $display("%0d TEST(S) FAILED", errors);

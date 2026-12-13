@@ -38,9 +38,18 @@
 //
 // The active file only changes at the start of a frame, so one frame never
 // shows the top of one file and the bottom of another.
+//
+// ------------------------------------------------------------ clear sweep ---
+// SPRAM is NOT loaded by the bitstream: at power-up it holds random data
+// (the "noise" seen in step 2). So after rst, a sweep writes 0 (= white,
+// since colors are stored inverted) to every word. All four blocks are
+// written in parallel at the same address, so the sweep takes 16,384 clocks
+// (~0.65 ms at 25 MHz), over before the monitor has even synced. While it
+// runs, the sweep owns the SPRAM port and the canvas shows white.
 
 module canvas (
     input  logic       clk,
+    input  logic       rst,              // active high, synchronous: clear all 3 files
     input  logic [1:0] file,             // selected save file 0..2 (from top)
     input  logic [9:0] row,              // screen row (raw VGA counter)
     input  logic [9:0] col,              // screen col (raw VGA counter)
@@ -141,6 +150,22 @@ module canvas (
     logic [15:0] addr;   // word for the current slot (constant during the slot)
     assign addr = rowBase + {8'd0, mcol[9:2]};
 
+    // ------------------------------------------------ clear sweep ---------
+    // Starts as 1, so the sweep also runs right after configuration, even
+    // before rst is ever pulsed.
+    logic        clearing  = 1'b1;
+    logic [13:0] clearAddr = 14'd0;      // same word in all 4 blocks at once
+    always_ff @(posedge clk) begin
+        if (rst) begin
+            clearing  <= 1'b1;
+            clearAddr <= 14'd0;
+        end else if (clearing) begin
+            clearAddr <= clearAddr + 14'd1;
+            if (clearAddr == 14'h3FFF)   // last word written
+                clearing <= 1'b0;
+        end
+    end
+
     // ------------------------------------------------ SPRAM ---------------
     logic        we;                    // write this clock
     logic [3:0]  mask;                  // which nibbles (= which pixel) to write
@@ -149,13 +174,22 @@ module canvas (
     assign mask  = (phase == 2'd1) ? 4'b0011 : 4'b1100;   // pixel 0 : pixel 1
     assign wdata = {2'b00, ~color, 2'b00, ~color};        // same byte for either pixel
 
+    // While clearing, the sweep drives every block: write 0 to all nibbles.
+    logic [13:0] ramAddr;
+    logic [15:0] ramData;
+    logic [3:0]  ramMask;
+    assign ramAddr = clearing ? clearAddr : addr[13:0];
+    assign ramData = clearing ? 16'd0     : wdata;
+    assign ramMask = clearing ? 4'b1111   : mask;
+
     logic [15:0] dout [0:3];
     for (genvar b = 0; b < 4; b++) begin : bank
         SB_SPRAM256KA spram (
-            .ADDRESS    (addr[13:0]),
-            .DATAIN     (wdata),
-            .MASKWREN   (mask),
-            .WREN       (we && addr[15:14] == 2'(b)),   // only the block that holds this word
+            .ADDRESS    (ramAddr),
+            .DATAIN     (ramData),
+            .MASKWREN   (ramMask),
+            // clear: all blocks; drawing: only the block that holds this word
+            .WREN       (clearing || (we && addr[15:14] == 2'(b))),
             .CHIPSELECT (1'b1),                         // all blocks read every clock; one is used
             .CLOCK      (clk),
             .STANDBY    (1'b0),
@@ -177,6 +211,8 @@ module canvas (
     // (mcol phase 2, 3); columns 4k+2, 4k+3 show pixel 1 (mcol phase 0, 1).
     logic [5:0] stored;
     assign stored = mcol[1] ? dispWord[5:0] : dispWord[13:8];
-    assign rgbc   = ~stored;   // stored inverted, so 0 = white
+    // Stored inverted, so 0 = white. White while the sweep runs: the display
+    // word may hold random data from before the clear.
+    assign rgbc   = clearing ? 6'b111111 : ~stored;
 
 endmodule

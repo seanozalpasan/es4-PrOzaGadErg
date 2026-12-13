@@ -1,5 +1,6 @@
 module pattern_gen (
     input logic clk,
+    input logic rst,      // active high: clears all 3 canvas files to white
     input logic valid,
     input logic [9:0] row, col, cursorX, cursorY,
     input logic [5:0] color,
@@ -20,7 +21,7 @@ module pattern_gen (
     hudRightSide rbar(.rowr(row), .colr(col), .rgbr(rgbr), .fillcol(color), .thiccness(thiccness));
     // The canvas gets the raw screen row/col: it is pipelined internally and
     // works ahead of the beam itself, so rgbc is already lined up with (row, col).
-    canvas canva(.clk(clk), .file(file), .row(row), .col(col), .rgbc(rgbc),
+    canvas canva(.clk(clk), .rst(rst), .file(file), .row(row), .col(col), .rgbc(rgbc),
                 .color(color), .cursorX(cursorX), .cursorY(cursorY), .thiccness(thiccness));
 
 

@@ -9,7 +9,17 @@ module top (
 
     logic pixclk;
 
-    mypll pll(.clock_in(clk), .clock_out(pixclk));
+    logic pllLocked;
+    mypll pll(.clock_in(clk), .clock_out(pixclk), .locked(pllLocked));
+
+    // Reset while the PLL is not locked: until then pixclk may be irregular.
+    // LOCK is not synchronous to pixclk, so it goes through 2 flip-flops.
+    // The flip-flops start at 1, so rst is high right after configuration.
+    logic [1:0] rstSync = 2'b11;
+    logic rst;
+    always_ff @(posedge pixclk)
+        rstSync <= {rstSync[0], ~pllLocked};
+    assign rst = rstSync[1];
     logic valid;
     logic [9:0] row, col, cursorXRaw, cursorYRaw, cursorX, cursorY;
     logic [2:0] thiccness, thiccnessRaw;
@@ -48,7 +58,7 @@ module top (
     cap #(.INIT(0)) thiccLimit(.clk(pixclk), .lim(10'd8),
                         .in(thiccnessRaw), .out(thiccness));
 
-    pattern_gen screen(.clk(pixclk), .cursorX(cursorX),
+    pattern_gen screen(.clk(pixclk), .rst(rst), .cursorX(cursorX),
                         .cursorY(cursorY), .color(color), .thiccness(thiccness),
                         .valid(valid), .row(row), .col(col), .rgb(rgb), .file(fileSelect));
 
