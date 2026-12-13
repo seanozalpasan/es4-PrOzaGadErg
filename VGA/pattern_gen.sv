@@ -1,4 +1,5 @@
 module pattern_gen (
+    input logic clk,
     input logic valid,
     input logic [9:0] row, col, cursorX, cursorY,
     input logic [5:0] color,
@@ -17,10 +18,10 @@ module pattern_gen (
 
     hudLeftSide lbar(.rowl(row), .coll(col), .rgbl(rgbl), .file(file));
     hudRightSide rbar(.rowr(row), .colr(col), .rgbr(rgbr), .fillcol(color), .thiccness(thiccness));
-    canvas canva(.rowc(row), .colc(col - 10'd80), .rgbc(rgbc),
+    canvas canva(.clk(clk), .file(file), .rowc(row), .colc(col - 10'd80), .rgbc(rgbc),
                 .color(color), .cursorX(cursorX), .cursorY(cursorY), .thiccness(thiccness));
 
-    
+
     // The HUD gets raw screen coordinates; its position (canvas left edge 80,
     // HUD top row 360, plus the picker's own 44/14 inset) goes in as
     // parameters. Then its comparisons are against constants and nothing has

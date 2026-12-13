@@ -1,4 +1,6 @@
 module canvas (
+    input logic clk,
+    input logic [1:0] file,
     input logic [9:0] rowc,
     input logic [9:0] colc,
     input logic [5:0] color,
@@ -12,6 +14,8 @@ logic [21:0] xSquared, ySquared;
 logic [22:0] distanceSquared;
 logic [5:0] radius;
 
+
+
 assign cursorXDiff = $signed({1'b0, cursorX}) - $signed({1'b0, (colc / 2)});
 assign cursorYDiff = $signed({1'b0, cursorY}) - $signed({1'b0, (rowc / 2)});
 
@@ -20,35 +24,25 @@ assign ySquared = cursorYDiff * cursorYDiff;
 assign distanceSquared = xSquared + ySquared;
 
 assign radius = thiccness + 1'b1;
+//RAMRAMRAM
+
+logic writeEnable;
+logic [16:0] addr;
+
+addrConvert converter(.row(rowc[9:1]), .col(colc[9:1]), .file(file), .addr(addr));
 
 always_comb begin
-    rgbc = 6'b111111;
-
-    if(distanceSquared < radius * radius) begin
-        rgbc = color;
-    end
-
+    writeEnable = (distanceSquared < radius * radius) ? 1'b1 : 1'b0;
 end
 
-// ramdp #(
-//     .WORD_SIZE  (WORD_SIZE),
-//     .N_WORDS    (N_WORDS),
-//     .ADDR_WIDTH (ADDR_WIDTH)
-// ) my_mem (
-//     .clk      (clk),
-//     .r_addr   (sample_cntr),
-//     .r_data   (read_data),
-//     .w_addr   (sample_cntr),
-//     .w_data   (write_data),
-//     .w_enable (write_en)
-// );
-
-// logic clk;
-// SB_HFOSC #(.CLKHF_DIV("0b00")) osc (
-//     .CLKHFPU(1'b1),
-//     .CLKHFEN(1'b1),
-//     .CLKHF(clk)
-// );
+ramdp my_mem (
+    .clk      (clk),
+    .r_addr   (addr),
+    .r_data   (rgbc),
+    .w_addr   (addr + 4'b1111),
+    .w_data   (color),
+    .w_enable (writeEnable)
+);
 
 // // Sample timing and address
 // logic [19:0] counter;
