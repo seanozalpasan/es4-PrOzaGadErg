@@ -27,3 +27,14 @@ set_io RGB[4] 31
 set_io RGB[5] 37
 set_io HSYNC 25
 set_io VSYNC 23
+
+# microSD adapter (SPI). Adapter VCC goes to the Upduino 5V pin, not 3V3.
+set_io sdCs 6
+set_io sdSck 9
+set_io sdMosi 11
+set_io -pullup yes sdMiso 18
+
+# Onboard RGB LED (SD status), driven through SB_RGBA_DRV
+set_io ledGreen 39
+set_io ledBlue 40
+set_io ledRed 41

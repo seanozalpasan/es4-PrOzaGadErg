@@ -4,7 +4,16 @@ module top (
     input logic [3:0] buttons,
     output logic [5:0] RGB,
     output logic HSYNC,
-    output logic VSYNC
+    output logic VSYNC,
+    // microSD adapter, SPI mode (pins in pins.pcf)
+    output logic sdCs,     // chip select, active low
+    output logic sdSck,    // SPI clock
+    output logic sdMosi,   // FPGA -> card
+    input  logic sdMiso,   // card -> FPGA (pulled up in pins.pcf)
+    // Onboard RGB LED (SD card status). Driven through SB_RGBA_DRV below.
+    output logic ledRed,
+    output logic ledGreen,
+    output logic ledBlue
 );
 
     logic pixclk;
@@ -87,5 +96,64 @@ module top (
         if (nextFile)
             fileSelect <= (fileSelect == LAST_FILE) ? 2'd0 : fileSelect + 2'd1;
     end
+
+    // ---------------- SD card ----------------
+    // sd_controller initializes the card (retrying every second on failure)
+    // and reads 512-byte blocks for fat32_locator, which finds the FAT32
+    // filesystem. Status on the onboard RGB LED:
+    //   blue = working, green = card ready AND all 16 DRAWxx.BMP files found,
+    //   red blinks = error, count = stage (1-5 card, 6-9 filesystem/files).
+    logic        sdReady;
+    logic [3:0]  sdErr;
+    logic        sdRdStart, sdRdValid, sdRdDone;
+    logic [31:0] sdRdLba;
+    logic [7:0]  sdRdData;
+
+    sd_controller #(.CLK_HZ(25_175_000)) sd (
+        .clk(pixclk), .rst(rst),
+        .sdCs(sdCs), .sdSck(sdSck), .sdMosi(sdMosi), .sdMiso(sdMiso),
+        .ready(sdReady), .errCode(sdErr),
+        .rdStart(sdRdStart), .rdLba(sdRdLba), .rdData(sdRdData),
+        .rdValid(sdRdValid), .rdDone(sdRdDone));
+
+    // Filesystem: finds DRAW01..DRAW16.BMP and keeps each file's first
+    // sector in a table. The geometry and the table are not used yet
+    // (saving and loading use them in the next steps).
+    logic        fsReady;
+    logic [3:0]  fsErr;
+    logic [31:0] fsDataStart, fsRootCluster;
+    logic [7:0]  fsSecPerClus;
+    logic [3:0]  slotSel = 4'd0;   // which DRAWxx file to look up (step 5+)
+    logic [31:0] slotLba;
+
+    fat32_locator #(.CLK_HZ(25_175_000)) fat (
+        .clk(pixclk), .rst(rst), .sdReady(sdReady), .sdErr(sdErr),
+        .rdStart(sdRdStart), .rdLba(sdRdLba), .rdData(sdRdData),
+        .rdValid(sdRdValid), .rdDone(sdRdDone),
+        .fsReady(fsReady), .fsErr(fsErr), .dataStart(fsDataStart),
+        .secPerClus(fsSecPerClus), .rootCluster(fsRootCluster),
+        .slotSel(slotSel), .slotLba(slotLba));
+
+    // A card error (1-5) comes first: while the card is down, the
+    // filesystem error (if any) is stale.
+    logic [3:0] statusErr;
+    assign statusErr = (sdErr != 4'd0) ? sdErr : fsErr;
+
+    logic ledR, ledG, ledB;
+    sd_status_led #(.CLK_HZ(25_175_000)) sdLed (
+        .clk(pixclk), .rst(rst), .ready(fsReady), .errCode(statusErr),
+        .red(ledR), .green(ledG), .blue(ledB));
+
+    // The LED pins (39-41) are current-sink outputs that only work through
+    // the iCE40's LED driver. Lowest current setting: plenty bright.
+    SB_RGBA_DRV #(
+        .CURRENT_MODE("0b1"),         // half-current mode
+        .RGB0_CURRENT("0b000001"),
+        .RGB1_CURRENT("0b000001"),
+        .RGB2_CURRENT("0b000001")
+    ) rgbDriver (
+        .CURREN(1'b1), .RGBLEDEN(1'b1),
+        .RGB0PWM(ledG), .RGB1PWM(ledB), .RGB2PWM(ledR),
+        .RGB0(ledGreen), .RGB1(ledBlue), .RGB2(ledRed));
 
 endmodule
