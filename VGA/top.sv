@@ -19,7 +19,7 @@ module top (
     logic [5:0] rgb;
     logic hsync, vsync;
 
-    rotaryEncoder colorEnc(.clk(pixclk), .a_raw(colorEncA), 
+    rotaryEncoder colorEnc(.clk(pixclk), .a_raw(colorEncA),
                     .b_raw(colorEncB), .out(color));
 
     // The canvas is 480x360 screen pixels, drawn as 2x2 blocks (canvas.sv
@@ -45,9 +45,9 @@ module top (
                         .in(cursorYRaw), .out(cursorY));
 
     cap #(.INIT(0)) thiccLimit(.clk(pixclk), .lim(10'd8),
-                        .in(thiccnessRaw), .out(thiccness));    
+                        .in(thiccnessRaw), .out(thiccness));
 
-    pattern_gen screen(.cursorX(cursorX), 
+    pattern_gen screen(.clk(pixclk), .cursorX(cursorX),
                         .cursorY(cursorY), .color(color), .thiccness(thiccness),
                         .valid(valid), .row(row), .col(col), .rgb(rgb), .file(fileSelect));
 
@@ -67,7 +67,7 @@ module top (
     always_ff @(negedge buttons[1]) begin
         if(fileSelect == 2'b10)
             fileSelect <= 2'b00;
-        else 
+        else
             fileSelect <= fileSelect + 2'b01;
     end
 

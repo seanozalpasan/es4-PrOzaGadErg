@@ -1,5 +1,5 @@
 module addrConvert (
-input logic [9:0] row, col, //row 0 - 179, col 0 - 239
+input logic [8:0] row, col, //row 0 - 179, col 0 - 239
 input logic [1:0] file,
 output logic [16:0] addr
 );

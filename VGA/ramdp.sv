@@ -5,10 +5,10 @@ parameter N_WORDS = 43200,
 parameter ADDR_WIDTH = 16
 */
 
-module ramdp #( 
+module ramdp #(
 	parameter WORD_SIZE = 6,
-	parameter N_WORDS = 43200,
-	parameter ADDR_WIDTH = 16) (
+	parameter N_WORDS = 129600,
+	parameter ADDR_WIDTH = 17) (
 
 	input logic clk,
 	input logic [(ADDR_WIDTH - 1) : 0] r_addr,
