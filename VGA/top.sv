@@ -1,3 +1,4 @@
+//Sean Ozalpasan, Steven Bagade, Winslow Proctor, Reid Eichberg
 module top (
     input logic clk,
     input logic colorEncA, colorEncB, xEncA, xEncB, yEncA, yEncB, thiccEncA, thiccEncB,
