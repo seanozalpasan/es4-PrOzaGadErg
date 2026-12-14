@@ -54,23 +54,24 @@ module top (
     // With a card, saves and loads always use canvas file 0 (the working
     // canvas: see slot_manager.sv).
 
-    logic       clrBusy, clrReq, clrAck;   // canvas_clearer writes white
-    logic [7:0] clrX, clrY;
-
-    logic       erBusy, erReq, erWe, erAck; // canvas_eraser fades (Shake-To-Erase)
+    logic       erBusy, erReq, erWe, erAck; // canvas_eraser (Shake-To-Erase)
     logic [7:0] erX, erY;
     logic [5:0] erWdata;
 
-    // One canvas host port, four users; they never run at the same time
-    // (slot_manager waits for a clear or erase pass, and those only start
-    // when nothing else runs).
+    // One canvas host port, three users (saver reads, loader writes, eraser
+    // reads and writes); they never run at the same time (slot_manager waits
+    // for an erase pass, and a pass only starts when nothing else runs).
     logic       hostAck;
     logic [5:0] hostRdata;
-    assign pixValid = hostAck && !loadBusy && !clrBusy && !erBusy;
+    assign pixValid = hostAck && !loadBusy && !erBusy;
     assign ldAck    = hostAck && loadBusy;
-    assign clrAck   = hostAck && clrBusy;
     assign erAck    = hostAck && erBusy;
     assign pixColor = hostRdata;
+
+    // Edit mode (buttons[3], press to enter, press again to leave): the pen is
+    // up and a blinking marker shows the cursor, so the cursor can be moved
+    // around without changing the drawing. Declared here: used by the canvas.
+    logic editMode = 1'b0;
 
     // Host port request from whichever user is running (the saver when none is).
     logic       hostReq, hostWe;
@@ -79,8 +80,6 @@ module top (
     always_comb begin
         if (loadBusy) begin
             hostReq = ldReq;  hostWe = 1'b1; hostX = ldX;  hostY = ldY;  hostWdata = ldColor;
-        end else if (clrBusy) begin
-            hostReq = clrReq; hostWe = 1'b1; hostX = clrX; hostY = clrY; hostWdata = 6'b111111;
         end else if (erBusy) begin
             hostReq = erReq;  hostWe = erWe; hostX = erX;  hostY = erY;  hostWdata = erWdata;
         end else begin
@@ -123,11 +122,12 @@ module top (
     pattern_gen screen(.clk(pixclk), .rst(rst), .cursorX(cursorX),
                         .cursorY(cursorY), .color(color), .thiccness(thiccness),
                         .valid(valid), .row(row), .col(col), .rgb(rgb), .file(fileSelect),
-                        // pen up while loading / clearing / erasing
-                        .penDown(!loadBusy && !clrBusy && !erBusy),
+                        // pen up while loading / erasing / in edit mode
+                        .penDown(!loadBusy && !erBusy && !editMode),
+                        .editMode(editMode),
                         .hostReq(hostReq), .hostWe(hostWe),
-                        // clear and erase work on the canvas on screen (file 0 with a card)
-                        .hostFile((clrBusy || erBusy) ? fileSelect : 2'd0),
+                        // the eraser works on the canvas on screen (file 0 with a card)
+                        .hostFile(erBusy ? fileSelect : 2'd0),
                         .hudSlot(hudSlot), .hudNum(hudNum), .hudStatus(hudStatus),
                         .hostX(hostX), .hostY(hostY),
                         .hostWdata(hostWdata), .hostAck(hostAck), .hostRdata(hostRdata));
@@ -219,38 +219,42 @@ module top (
     buttonPress #(.CLK_HZ(25_175_000)) saveButton(.clk(pixclk), .btn_raw(buttons[0]),
                         .pressed(saveBtn));
 
+    // buttons[3] (pin 36): edit mode on / off. Same treatment as the other
+    // buttons: synchronized and debounced, one pulse per press. (buttons[3]
+    // used to clear the canvas; Shake-To-Erase does that job now.)
+    logic modeBtn;
+    buttonPress #(.CLK_HZ(25_175_000)) modeButton(.clk(pixclk), .btn_raw(buttons[3]),
+                        .pressed(modeBtn));
+
+    always_ff @(posedge pixclk) begin
+        if (rst)          editMode <= 1'b0;
+        else if (modeBtn) editMode <= ~editMode;
+    end
+
     // "The drawing may have changed": the brush always paints under the
-    // cursor, so only a change of cursor, color or thickness can change it,
-    // or a clear, or a Shake-To-Erase pass that changed at least one pixel
-    // (passes over an already white canvas don't count, so shaking a blank
-    // canvas doesn't cause an autosave every 3 s).
+    // cursor (unless the pen is up), so only a change of cursor, color or
+    // thickness can change it, and only while the pen is down. In edit mode
+    // none of that touches the canvas, so none of it counts. Leaving edit mode
+    // puts the pen down again: the brush paints at the cursor right then, so
+    // that counts as a change. So does a Shake-To-Erase pass that changed at
+    // least one pixel (passes over an already white canvas don't count, so
+    // shaking a blank canvas doesn't cause an autosave every 3 s).
     logic [9:0] lastX, lastY;
     logic [5:0] lastColor;
     logic [2:0] lastThicc;
-    logic       edit, clrDone;
+    logic       edit, editModeQ;
     logic       erDone, erChanged;           // canvas_eraser, below
     always_ff @(posedge pixclk) begin
         lastX     <= cursorX;
         lastY     <= cursorY;
         lastColor <= color;
         lastThicc <= thiccness;
-        edit <= (cursorX != lastX) || (cursorY != lastY) ||
-                (color != lastColor) || (thiccness != lastThicc) ||
-                clrDone ||                   // a cleared canvas gets autosaved too
-                (erDone && erChanged);       // so does a shaken one
+        editModeQ <= editMode;
+        edit <= (!editMode && ((cursorX != lastX) || (cursorY != lastY) ||
+                               (color != lastColor) || (thiccness != lastThicc)))
+             || (editModeQ && !editMode)     // just left edit mode
+             || (erDone && erChanged);       // a shaken canvas gets autosaved too
     end
-
-    // buttons[3] (pin 36): clear the canvas on screen to white. The cursor stays where
-    // it is (it lives in the encoder counters). Only when nothing else is
-    // running, so the clear never cuts into a save or load.
-    logic clearBtn, clrStart;
-    buttonPress #(.CLK_HZ(25_175_000)) clearButton(.clk(pixclk), .btn_raw(buttons[3]),
-                        .pressed(clearBtn));
-    assign clrStart = clearBtn && !smBusy && !saveBusy && !loadBusy && !erBusy;
-
-    canvas_clearer clearer (
-        .clk(pixclk), .rst(rst), .start(clrStart), .busy(clrBusy), .done(clrDone),
-        .pixReq(clrReq), .pixX(clrX), .pixY(clrY), .pixAck(clrAck));
 
     // ---------------- Shake-To-Erase (BNO085 IMU) ----------------
     // Shaking garbles the canvas on screen a little more with every step,
@@ -289,14 +293,14 @@ module top (
     shift_pacer #(.CLK_HZ(IMU_CLK_HZ), .LIGHT_PER_S(5), .HARD_PER_S(10)) dripPacer (
         .clk(pixclk), .rst(rst), .shakeLevel(shakeLevel), .shiftStep(shiftStep));
 
-    // A pass only starts when nothing else uses the host port (same rule as
-    // the clear; a clear button press wins a tie). A step that arrives
-    // meanwhile is held by the eraser and runs afterwards.
+    // A pass only starts when nothing else uses the host port (no save or
+    // load running or about to start). A step that arrives meanwhile is held
+    // by the eraser and runs afterwards.
     logic erStart;
     canvas_eraser eraser (
         .clk(pixclk), .rst(rst),
         .fadeStep(eraseStep), .shiftStep(shiftStep),
-        .canStart(!smBusy && !saveBusy && !loadBusy && !clrBusy && !clearBtn),
+        .canStart(!smBusy && !saveBusy && !loadBusy),
         .starting(erStart), .busy(erBusy), .done(erDone), .changed(erChanged),
         .pixReq(erReq), .pixWe(erWe), .pixX(erX), .pixY(erY),
         .pixWdata(erWdata), .pixAck(erAck), .pixRdata(hostRdata));
@@ -304,7 +308,7 @@ module top (
     slot_manager #(.CLK_HZ(25_175_000)) slots (
         .clk(pixclk), .rst(rst),
         .nextBtn(nextFile), .saveBtn(saveBtn), .edit(edit), .fsReady(fsReady),
-        .clearBusy(clrBusy || clrStart || erBusy || erStart),
+        .clearBusy(erBusy || erStart),    // an erase pass uses the host port: wait
         .saveStart(saveStart), .loadStart(loadStart),
         .saveBusy(saveBusy), .saveDone(saveDone), .saveFailed(saveFailed),
         .loadBusy(loadBusy), .loadDone(loadDone), .loadBad(loadBad), .loadFailed(loadFailed),

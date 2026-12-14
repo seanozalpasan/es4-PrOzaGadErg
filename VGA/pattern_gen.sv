@@ -7,6 +7,7 @@ module pattern_gen (
     input logic [2:0] thiccness,
     input logic [1:0] file,
     input logic penDown,         // 0 = the brush doesn't paint (SD load running)
+    input logic editMode,        // 1 = show the blinking cursor marker (pen is up)
     // left HUD (hudLeftSide.sv): highlighted slot, icons shown, status color
     input logic [3:0] hudSlot,
     input logic [4:0] hudNum,
@@ -50,6 +51,17 @@ module pattern_gen (
     hud #(.HUD_X0(80 + 44), .HUD_Y0(360 + 14))
         hub(.clk(clk), .color(color), .rowh(row), .colh(col), .rgbh(rgbh));
 
+    // Edit mode: a blinking white/black 2x2 block at the cursor. It is drawn
+    // here, on top of what the canvas outputs, and is never written to memory.
+    // curHit/curWhite are lined up with (row, col) like rgbc, so the block
+    // replaces the canvas color before the register stage below.
+    logic curHit, curWhite;
+    cursorBlink blink(.clk(clk), .row(row), .col(col), .cursorX(cursorX), .cursorY(cursorY),
+                      .hit(curHit), .white(curWhite));
+
+    logic [5:0] rgbcCur;   // canvas color, with the cursor marker on top
+    assign rgbcCur = (editMode && curHit) ? (curWhite ? 6'b111111 : 6'b000000) : rgbc;
+
     // ------------------------------------------------------------------
     // Timing: one register stage between the HUD and the final mux.
     // The HUD colors (rgbl, rgbr, rgbh) are combinational from row/col, and
@@ -89,7 +101,7 @@ module pattern_gen (
     logic [1:0] regionhQ, regionvQ;
     logic       validQ;
     always_ff @(posedge clk) begin
-        rgbcQ    <= rgbc;
+        rgbcQ    <= rgbcCur;
         rgbhQ    <= rgbh;
         rgblQ    <= rgbl;
         rgbrQ    <= rgbr;
