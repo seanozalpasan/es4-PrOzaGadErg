@@ -38,3 +38,8 @@ set_io -pullup yes sdMiso 18
 set_io ledGreen 39
 set_io ledBlue 40
 set_io ledRed 41
+
+# BNO085 IMU (Shake-To-Erase), UART-RVC mode. Sensor VIN goes to 3V3 (NOT 5V).
+# Pullup keeps the line idle (high) if the sensor is unplugged.
+set_io -pullup yes imuRx 13
+set_io imuRstN 21

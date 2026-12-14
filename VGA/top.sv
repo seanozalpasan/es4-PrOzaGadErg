@@ -13,7 +13,10 @@ module top (
     // Onboard RGB LED (SD card status). Driven through SB_RGBA_DRV below.
     output logic ledRed,
     output logic ledGreen,
-    output logic ledBlue
+    output logic ledBlue,
+    // BNO085 IMU (Shake-To-Erase), UART-RVC mode
+    input  logic imuRx,    // from the sensor's SDA pin (its serial TX)
+    output logic imuRstN   // to the sensor's RST pin, active low
 );
 
     logic pixclk;
@@ -54,14 +57,36 @@ module top (
     logic       clrBusy, clrReq, clrAck;   // canvas_clearer writes white
     logic [7:0] clrX, clrY;
 
-    // One canvas host port, three users; they never run at the same time
-    // (slot_manager waits for a clear, and a clear only starts when idle).
+    logic       erBusy, erReq, erWe, erAck; // canvas_eraser fades (Shake-To-Erase)
+    logic [7:0] erX, erY;
+    logic [5:0] erWdata;
+
+    // One canvas host port, four users; they never run at the same time
+    // (slot_manager waits for a clear or erase pass, and those only start
+    // when nothing else runs).
     logic       hostAck;
     logic [5:0] hostRdata;
-    assign pixValid = hostAck && !loadBusy && !clrBusy;
+    assign pixValid = hostAck && !loadBusy && !clrBusy && !erBusy;
     assign ldAck    = hostAck && loadBusy;
     assign clrAck   = hostAck && clrBusy;
+    assign erAck    = hostAck && erBusy;
     assign pixColor = hostRdata;
+
+    // Host port request from whichever user is running (the saver when none is).
+    logic       hostReq, hostWe;
+    logic [7:0] hostX, hostY;
+    logic [5:0] hostWdata;
+    always_comb begin
+        if (loadBusy) begin
+            hostReq = ldReq;  hostWe = 1'b1; hostX = ldX;  hostY = ldY;  hostWdata = ldColor;
+        end else if (clrBusy) begin
+            hostReq = clrReq; hostWe = 1'b1; hostX = clrX; hostY = clrY; hostWdata = 6'b111111;
+        end else if (erBusy) begin
+            hostReq = erReq;  hostWe = erWe; hostX = erX;  hostY = erY;  hostWdata = erWdata;
+        end else begin
+            hostReq = pixReq; hostWe = 1'b0; hostX = pixX; hostY = pixY; hostWdata = ldColor;
+        end
+    end
 
     //outputs to the display
     logic [5:0] rgb;
@@ -98,15 +123,14 @@ module top (
     pattern_gen screen(.clk(pixclk), .rst(rst), .cursorX(cursorX),
                         .cursorY(cursorY), .color(color), .thiccness(thiccness),
                         .valid(valid), .row(row), .col(col), .rgb(rgb), .file(fileSelect),
-                        .penDown(!loadBusy && !clrBusy),  // pen up while loading / clearing
-                        .hostReq(loadBusy ? ldReq : (clrBusy ? clrReq : pixReq)),
-                        .hostWe(loadBusy || clrBusy),
-                        // the clear works on the canvas on screen (file 0 with a card)
-                        .hostFile(clrBusy ? fileSelect : 2'd0),
+                        // pen up while loading / clearing / erasing
+                        .penDown(!loadBusy && !clrBusy && !erBusy),
+                        .hostReq(hostReq), .hostWe(hostWe),
+                        // clear and erase work on the canvas on screen (file 0 with a card)
+                        .hostFile((clrBusy || erBusy) ? fileSelect : 2'd0),
                         .hudSlot(hudSlot), .hudNum(hudNum), .hudStatus(hudStatus),
-                        .hostX(loadBusy ? ldX : (clrBusy ? clrX : pixX)),
-                        .hostY(loadBusy ? ldY : (clrBusy ? clrY : pixY)),
-                        .hostWdata(clrBusy ? 6'b111111 : ldColor), .hostAck(hostAck), .hostRdata(hostRdata));
+                        .hostX(hostX), .hostY(hostY),
+                        .hostWdata(hostWdata), .hostAck(hostAck), .hostRdata(hostRdata));
 
     vga myvga(.pixclk(pixclk), .valid(valid), .row(row), .col(col), .vsync(vsync), .hsync(hsync));
     // Register every VGA output so the pins change once, cleanly, on each pixel
@@ -211,16 +235,57 @@ module top (
     logic clearBtn, clrStart;
     buttonPress #(.CLK_HZ(25_175_000)) clearButton(.clk(pixclk), .btn_raw(buttons[3]),
                         .pressed(clearBtn));
-    assign clrStart = clearBtn && !smBusy && !saveBusy && !loadBusy;
+    assign clrStart = clearBtn && !smBusy && !saveBusy && !loadBusy && !erBusy;
 
     canvas_clearer clearer (
         .clk(pixclk), .rst(rst), .start(clrStart), .busy(clrBusy), .done(clrDone),
         .pixReq(clrReq), .pixX(clrX), .pixY(clrY), .pixAck(clrAck));
 
+    // ---------------- Shake-To-Erase (BNO085 IMU) ----------------
+    // imu_top (from the seanIMU branch, unchanged) turns shaking into
+    // eraseStep pulses: about 1 per second for a light shake, about 3 per
+    // second for a hard one. Each pulse makes canvas_eraser fade the canvas
+    // on screen one step toward white; 3 steps = blank. A disconnected IMU
+    // never erases (imu_top holds its detector in reset without packets).
+    localparam int IMU_CLK_HZ = 25_175_000;
+
+    // Power-up: hold the sensor in reset for the first ~10 ms after
+    // configuration, so it restarts (and reads its P0 = UART-RVC mode pin)
+    // with the FPGA already listening. The counter starts at 0 at
+    // configuration and stops at the end.
+    localparam int IMU_RST_CLKS = IMU_CLK_HZ / 100;              // 10 ms
+    localparam int IMU_RST_W    = $clog2(IMU_RST_CLKS + 1);
+    logic [IMU_RST_W-1:0] imuRstCnt = '0;
+    always_ff @(posedge pixclk)
+        if (imuRstCnt != IMU_RST_W'(IMU_RST_CLKS)) imuRstCnt <= imuRstCnt + 1'b1;
+    assign imuRstN = (imuRstCnt == IMU_RST_W'(IMU_RST_CLKS));
+
+    // Only erase_step is used. The other outputs (shake level, angles, ...)
+    // are left open; yosys removes the logic that only fed them.
+    logic eraseStep;
+    imu_top #(.CLK_HZ(IMU_CLK_HZ)) imu (
+        .clk(pixclk), .rst(rst), .imu_rx(imuRx),
+        .erase_step(eraseStep),
+        .shake_level(), .shake_active(), .shake_strength(), .imu_alive(),
+        .accel_x(), .accel_y(), .accel_z(), .yaw(), .pitch(), .roll(),
+        .link_err());
+
+    // A fade pass only starts when nothing else uses the host port (same
+    // rule as the clear; a clear button press wins a tie). A step that
+    // arrives meanwhile is held by the eraser and runs afterwards.
+    logic erStart, erDone, erChanged;
+    canvas_eraser eraser (
+        .clk(pixclk), .rst(rst),
+        .fadeStep(eraseStep),
+        .canStart(!smBusy && !saveBusy && !loadBusy && !clrBusy && !clearBtn),
+        .starting(erStart), .busy(erBusy), .done(erDone), .changed(erChanged),
+        .pixReq(erReq), .pixWe(erWe), .pixX(erX), .pixY(erY),
+        .pixWdata(erWdata), .pixAck(erAck), .pixRdata(hostRdata));
+
     slot_manager #(.CLK_HZ(25_175_000)) slots (
         .clk(pixclk), .rst(rst),
         .nextBtn(nextFile), .saveBtn(saveBtn), .edit(edit), .fsReady(fsReady),
-        .clearBusy(clrBusy || clrStart),
+        .clearBusy(clrBusy || clrStart || erBusy || erStart),
         .saveStart(saveStart), .loadStart(loadStart),
         .saveBusy(saveBusy), .saveDone(saveDone), .saveFailed(saveFailed),
         .loadBusy(loadBusy), .loadDone(loadDone), .loadBad(loadBad), .loadFailed(loadFailed),
