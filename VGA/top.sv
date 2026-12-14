@@ -220,11 +220,15 @@ module top (
                         .pressed(saveBtn));
 
     // "The drawing may have changed": the brush always paints under the
-    // cursor, so only a change of cursor, color or thickness can change it.
+    // cursor, so only a change of cursor, color or thickness can change it,
+    // or a clear, or a Shake-To-Erase pass that changed at least one pixel
+    // (passes over an already white canvas don't count, so shaking a blank
+    // canvas doesn't cause an autosave every 3 s).
     logic [9:0] lastX, lastY;
     logic [5:0] lastColor;
     logic [2:0] lastThicc;
     logic       edit, clrDone;
+    logic       erDone, erChanged;           // canvas_eraser, below
     always_ff @(posedge pixclk) begin
         lastX     <= cursorX;
         lastY     <= cursorY;
@@ -232,7 +236,8 @@ module top (
         lastThicc <= thiccness;
         edit <= (cursorX != lastX) || (cursorY != lastY) ||
                 (color != lastColor) || (thiccness != lastThicc) ||
-                clrDone;                     // a cleared canvas gets autosaved too
+                clrDone ||                   // a cleared canvas gets autosaved too
+                (erDone && erChanged);       // so does a shaken one
     end
 
     // buttons[3] (pin 36): clear the canvas on screen to white. The cursor stays where
@@ -287,7 +292,7 @@ module top (
     // A pass only starts when nothing else uses the host port (same rule as
     // the clear; a clear button press wins a tie). A step that arrives
     // meanwhile is held by the eraser and runs afterwards.
-    logic erStart, erDone, erChanged;
+    logic erStart;
     canvas_eraser eraser (
         .clk(pixclk), .rst(rst),
         .fadeStep(eraseStep), .shiftStep(shiftStep),
