@@ -20,8 +20,10 @@
 //   imu_alive   : 1 while packets are arriving (one in the last ~100 ms).
 //                 If it is 0, check the wiring. The shake detector is held in
 //                 reset while it is 0, so a disconnected IMU never erases.
-//   accel_*, yaw/pitch/roll : latest decoded values, for debugging or
-//                 future features.
+//   accel_*, yaw/pitch/roll : decoded values, for debugging or future
+//                 features. Valid when a packet arrives (the detector reads
+//                 them then); they can be mid-update while the next packet
+//                 comes in (see bno085_rvc_parser.sv).
 //
 // CLK_HZ must match the clk actually connected (12 MHz, 25.175 MHz, ...).
 // All the shake thresholds live in shake_detector.sv.

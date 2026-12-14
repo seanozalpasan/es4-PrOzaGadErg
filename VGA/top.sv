@@ -135,12 +135,18 @@ module top (
     vga myvga(.pixclk(pixclk), .valid(valid), .row(row), .col(col), .vsync(vsync), .hsync(hsync));
     // Register every VGA output so the pins change once, cleanly, on each pixel
     // clock. Without this the pins show the color logic while it is still
-    // settling, which shows up as streaks on screen. The syncs get the same
-    // 1-clock delay as the color, so the image stays lined up.
+    // settling, which shows up as streaks on screen.
+    // rgb itself is already 1 clock behind (row, col) (pattern_gen registers
+    // the colors before its final mux, for timing), so the syncs go through
+    // 2 registers to match the color's total 2-clock delay; otherwise the
+    // image would shift 1 pixel against the syncs.
+    logic hsyncQ, vsyncQ;
     always_ff @(posedge pixclk) begin
-        RGB   <= rgb;
-        HSYNC <= ~hsync;
-        VSYNC <= ~vsync;
+        hsyncQ <= ~hsync;
+        vsyncQ <= ~vsync;
+        RGB    <= rgb;
+        HSYNC  <= hsyncQ;
+        VSYNC  <= vsyncQ;
     end
 
     // buttons[1] = next save slot (slot_manager below). The button goes

@@ -48,54 +48,68 @@ module pattern_gen (
     // parameters. Then its comparisons are against constants and nothing has
     // to subtract an offset first, which keeps the path short enough for 25 MHz.
     hud #(.HUD_X0(80 + 44), .HUD_Y0(360 + 14))
-        hub(.color(color), .rowh(row), .colh(col), .rgbh(rgbh));
+        hub(.clk(clk), .color(color), .rowh(row), .colh(col), .rgbh(rgbh));
 
-always_comb begin
+    // ------------------------------------------------------------------
+    // Timing: one register stage between the HUD and the final mux.
+    // The HUD colors (rgbl, rgbr, rgbh) are combinational from row/col, and
+    // the slowest of them plus the region mux below plus the RGB register in
+    // top.sv came to ~40 ns: about one whole 39.7 ns pixel clock, so builds
+    // only met 25.175 MHz with lucky placement. So each source's color and
+    // the region choice are registered here, and the mux works on those
+    // registers. Every color goes through the same stage, so they stay lined
+    // up with each other; rgb is now one clock later than (row, col), and
+    // top.sv delays HSYNC/VSYNC by the same extra clock.
+    // ------------------------------------------------------------------
+    always_comb begin
+        // What region are we in
+        if (valid) begin
+            if (col <= 10'd79)
+                regionh = 2'b10; // leftside
+            else if (col <= 10'd559)
+                regionh = 2'b00; // middle
+            else if (col <= 10'd639)
+                regionh = 2'b01; // rightside
+            else
+                regionh = 2'b11; // out of bounds
 
-    //What region are we in
-
-    if (valid) begin
-        if (col <= 10'd79)
-            regionh = 2'b10; // leftside
-        else if (col <= 10'd559)
-            regionh = 2'b00; // middle
-        else if (col <= 10'd639)
-            regionh = 2'b01; // rightside
-        else
-            regionh = 2'b11; // out of bounds
-
-
-        if (row <= 10'd359)
-            regionv = 2'b00; // canvas
-        else if (row <= 10'd479)
-            regionv = 2'b01; // hud
-        else
-            regionv = 2'b11; // out of bounds
-
-        //set rgb
-
-        if (regionh == 2'b01) begin
-            //right side
-            rgb = rgbr;
-        end else if (regionh == 2'b10) begin
-            //left side
-            rgb = rgbl;
+            if (row <= 10'd359)
+                regionv = 2'b00; // canvas
+            else if (row <= 10'd479)
+                regionv = 2'b01; // hud
+            else
+                regionv = 2'b11; // out of bounds
         end else begin
-            //middle
-            if (regionv == 2'd0) begin //canvas
-                rgb = rgbc;
-            end else begin //hud
-                rgb = rgbh;
-            end
+            regionh = 2'b11;     // offscreen
+            regionv = 2'b11;
         end
-
-    end else begin
-        //offscreen
-        rgb = 6'd0;
-        regionh = 2'd3;
-        regionv = 2'd3;
     end
 
-end
+    logic [5:0] rgbcQ, rgbhQ, rgblQ, rgbrQ;   // the colors, one clock later
+    logic [1:0] regionhQ, regionvQ;
+    logic       validQ;
+    always_ff @(posedge clk) begin
+        rgbcQ    <= rgbc;
+        rgbhQ    <= rgbh;
+        rgblQ    <= rgbl;
+        rgbrQ    <= rgbr;
+        regionhQ <= regionh;
+        regionvQ <= regionv;
+        validQ   <= valid;
+    end
+
+    // Final mux, on registered inputs only (short path to top.sv's RGB register).
+    always_comb begin
+        if (!validQ)
+            rgb = 6'd0;          // offscreen (blanking must be black)
+        else if (regionhQ == 2'b01)
+            rgb = rgbrQ;         // right side
+        else if (regionhQ == 2'b10)
+            rgb = rgblQ;         // left side
+        else if (regionvQ == 2'b00)
+            rgb = rgbcQ;         // middle: canvas
+        else
+            rgb = rgbhQ;         // middle: HUD
+    end
 
 endmodule

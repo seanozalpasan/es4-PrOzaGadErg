@@ -43,6 +43,13 @@
 //   8 = not all 16 DRAWxx.BMP files found (card not prepared)
 //   9 = a DRAWxx.BMP file has the wrong size (or no clusters)
 // A filesystem error is retried every RETRY_US (in case the card was swapped).
+//
+// Size (the iCE40 is nearly full): fields that are only compared with fixed
+// values (signature, partition type, bytes/sector, FAT16 size, FAT count,
+// file size) are checked byte by byte as they arrive, into one "still ok"
+// flag, instead of being stored and compared whole. The sums share ONE 32-bit
+// adder, the two "(cluster - 2) * secPerClus" share one subtractor and a
+// one-bit-per-clock shifter, and the directory read address just counts up.
 // If the card itself fails (sdErr != 0), it waits for the card to be ready
 // again and starts over.
 
@@ -99,8 +106,8 @@ module fat32_locator #(
         S_CALC_FAT,    // dataStart = partStart + reserved
         S_CALC_DATA1,  //           + fatSize
         S_CALC_DATA2,  //           + fatSize again if there are 2 FATs
-        S_CALC_ROOT1,  // rootLba = dataStart + (rootCluster - 2) * secPerClus
-        S_CALC_ROOT2,
+        S_CALC_ROOT1,  // clusOffset = (rootCluster - 2), then shifted
+        S_CALC_ROOT2,  // rdLba = dataStart + clusOffset (root directory start)
         S_DIR_REQ,     // ask for root directory sector dirSector
         S_DIR_READ,    // match entries on the fly
         S_DIR_NEXT,    // next directory sector, or finish
@@ -115,21 +122,20 @@ module fat32_locator #(
     logic [4:0]  entryByte;   // offset within the current 32-byte directory entry
     assign entryByte = offset[4:0];
 
-    // MBR fields
-    logic [7:0]  partType;
-    logic [31:0] partStart;
-    logic [15:0] sig;         // {byte 510, byte 511}, good = 0x55AA
-
-    // Boot-sector fields
-    logic [15:0] bytesPerSec;
+    // Fixed-value checks of the MBR / boot sector, done byte by byte as the
+    // bytes arrive (set at each sector request, cleared by any wrong byte):
+    //   MBR : type 0x0B/0x0C, signature 0x55AA
+    //   boot: 512 bytes/sector, 16-bit FAT size 0, 1 or 2 FATs, signature
+    logic        fieldsOk;
+    // MBR: the partition start goes straight into dataStart (the sum starts there).
+    // Boot-sector fields that are really used:
     logic [15:0] reserved;
-    logic [7:0]  numFats;
-    logic [15:0] fatSize16;
+    logic        twoFats;      // number of FATs is 2 (1 or 2 is checked)
     logic [31:0] fatSize;
 
     // Root directory scan
-    logic [31:0] rootLba;      // first sector of the root directory
     logic [31:0] clusOffset;   // (cluster - 2) * secPerClus, shared by the calcs
+    logic [2:0]  shiftLeft;    // shifts of clusOffset still to do (x2 each)
     logic [7:0]  dirSector;    // which sector of the root cluster we're reading
     logic        endSeen;      // an end-of-directory entry was seen
 
@@ -137,14 +143,14 @@ module fat32_locator #(
     logic        nameOk;       // name bytes so far match "DRAW??  BMP", attr ok
     logic [3:0]  tens, ones;   // the two digits
     logic [15:0] clusHi, clusLo;
-    logic [31:0] fileSize;
+    logic        sizeOk;       // file size bytes so far match FILE_BYTES
     logic        entryEnd;     // pulse: the last byte of an entry was just collected
 
-    // Matched entries go through a 2-stage pipeline into the table:
-    //   hit -> clusOffset = (cluster - 2) << shift -> table[slot] = dataStart + clusOffset
-    logic        hitValid, hitValid2;
-    logic [3:0]  hitSlot, hitSlot2;
-    logic [31:0] hitCluster;
+    // A matched entry: clusOffset = cluster - 2, shifted secPerClus times
+    // (one bit per clock), then table[slot] = dataStart + clusOffset.
+    logic        hitPending;
+    logic [3:0]  hitSlot;
+    logic        tableWe;
 
     logic [NUM_SLOTS-1:0] foundMask;
     logic                 sizeBad;
@@ -176,6 +182,34 @@ module fat32_locator #(
         endcase
     end
 
+    // ---------------- shared arithmetic ----------------
+    // One 32-bit adder for every sum; the state picks what gets added:
+    //   S_CALC_FAT    dataStart (= partition start) + reserved
+    //   S_CALC_DATA*  dataStart + fatSize
+    //   otherwise     dataStart + clusOffset (root directory, file table)
+    logic [31:0] addB, addSum;
+    always_comb begin
+        case (state)
+            S_CALC_FAT:                 addB = {16'd0, reserved};
+            S_CALC_DATA1, S_CALC_DATA2: addB = fatSize;
+            default:                    addB = clusOffset;
+        endcase
+    end
+    assign addSum = dataStart + addB;
+
+    // One subtractor for "cluster - 2": the root's cluster in S_CALC_ROOT1,
+    // else the directory entry's cluster.
+    logic [31:0] clusMinus2;
+    assign clusMinus2 = ((state == S_CALC_ROOT1) ? rootCluster : {clusHi, clusLo}) - 32'd2;
+
+    // The table is written once the shifting of a hit's clusOffset is done.
+    assign tableWe = hitPending && (shiftLeft == 3'd0);
+
+    // Byte k (0 = lowest) of FILE_BYTES, to check the size field byte by byte.
+    function automatic logic [7:0] fileBytesByte(input logic [1:0] k);
+        fileBytesByte = 8'((32'(FILE_BYTES)) >> {k, 3'b000});
+    endfunction
+
     // Name byte i of "DRAW??  BMP" (? = digit, checked separately).
     function automatic logic nameByteOk(input logic [4:0] i, input logic [7:0] b);
         case (i)
@@ -203,15 +237,13 @@ module fat32_locator #(
     // Checks on the collected fields.
     logic mbrOk, bootOk;
     always_comb begin
-        mbrOk  = (sig == 16'h55AA)
-              && (partType == 8'h0B || partType == 8'h0C)
-              && (partStart != 32'd0);
-        bootOk = (sig == 16'h55AA)
-              && (bytesPerSec == 16'd512)
+        // fieldsOk covers signature, partition type (MBR) and bytes/sector,
+        // FAT count, 16-bit FAT size = 0 i.e. FAT32 (boot sector).
+        mbrOk  = fieldsOk
+              && (dataStart != 32'd0);                          // partition start
+        bootOk = fieldsOk
               && (secPerClus != 8'd0)
               && ((secPerClus & (secPerClus - 8'd1)) == 8'd0)   // power of 2
-              && (numFats == 8'd1 || numFats == 8'd2)
-              && (fatSize16 == 16'd0)                           // FAT32, not FAT12/16
               && (fatSize != 32'd0)
               && (rootCluster >= 32'd2);
     end
@@ -221,7 +253,7 @@ module fat32_locator #(
     // become block RAM instead of 512 flip-flops.
     logic [31:0] lbaTable [0:NUM_SLOTS-1];
     always_ff @(posedge clk) begin
-        if (hitValid2) lbaTable[hitSlot2] <= dataStart + clusOffset;
+        if (tableWe) lbaTable[hitSlot] <= addSum;     // dataStart + clusOffset
         slotLba <= lbaTable[slotSel];
     end
 
@@ -234,19 +266,15 @@ module fat32_locator #(
             rdLba       <= '0;
             fsErr       <= ERR_NONE;
             offset      <= '0;
-            partType    <= '0;
-            partStart   <= '0;
-            sig         <= '0;
-            bytesPerSec <= '0;
+            fieldsOk    <= 1'b0;
             secPerClus  <= '0;
             reserved    <= '0;
-            numFats     <= '0;
-            fatSize16   <= '0;
+            twoFats     <= 1'b0;
             fatSize     <= '0;
             rootCluster <= '0;
             dataStart   <= '0;
-            rootLba     <= '0;
             clusOffset  <= '0;
+            shiftLeft   <= '0;
             dirSector   <= '0;
             endSeen     <= 1'b0;
             nameOk      <= 1'b0;
@@ -254,38 +282,40 @@ module fat32_locator #(
             ones        <= '0;
             clusHi      <= '0;
             clusLo      <= '0;
-            fileSize    <= '0;
+            sizeOk      <= 1'b0;
             entryEnd    <= 1'b0;
-            hitValid    <= 1'b0;
-            hitValid2   <= 1'b0;
+            hitPending  <= 1'b0;
             hitSlot     <= '0;
-            hitSlot2    <= '0;
-            hitCluster  <= '0;
             foundMask   <= '0;
             sizeBad     <= 1'b0;
             timer       <= '0;
         end else begin
             rdStart   <= 1'b0;
             entryEnd  <= 1'b0;
-            hitValid  <= 1'b0;
-            hitValid2 <= 1'b0;
             if (timer != '1) timer <= timer + 1'b1;
 
             // ---- collect fields from the byte stream ----
             if (rdValid) begin
                 offset <= offset + 9'd1;
-                if (offset == 9'd510) sig <= {rdData, sig[7:0]};
-                if (offset == 9'd511) sig <= {sig[15:8], rdData};
                 if (state == S_MBR_READ) begin
-                    if (offset == 9'h1C2) partType <= rdData;
-                    if (offset >= 9'h1C6 && offset <= 9'h1C9) partStart <= le32(partStart[31:8], rdData);
+                    if ((offset == 9'h1C2 && rdData != 8'h0B && rdData != 8'h0C) ||   // not FAT32
+                        (offset == 9'd510 && rdData != 8'h55) ||                     // signature
+                        (offset == 9'd511 && rdData != 8'hAA))
+                        fieldsOk <= 1'b0;
+                    if (offset >= 9'h1C6 && offset <= 9'h1C9) dataStart <= le32(dataStart[31:8], rdData);
                 end
                 if (state == S_BOOT_READ) begin
-                    if (offset >= 9'h00B && offset <= 9'h00C) bytesPerSec <= le16(bytesPerSec[15:8], rdData);
+                    if ((offset == 9'h00B && rdData != 8'h00) ||                     // 512 =
+                        (offset == 9'h00C && rdData != 8'h02) ||                     //   0x0200
+                        (offset == 9'h010 && rdData != 8'd1 && rdData != 8'd2) ||    // 1 or 2 FATs
+                        (offset == 9'h016 && rdData != 8'h00) ||                     // FAT32: 16-bit
+                        (offset == 9'h017 && rdData != 8'h00) ||                     //   FAT size 0
+                        (offset == 9'd510 && rdData != 8'h55) ||                     // signature
+                        (offset == 9'd511 && rdData != 8'hAA))
+                        fieldsOk <= 1'b0;
                     if (offset == 9'h00D)                     secPerClus  <= rdData;
                     if (offset >= 9'h00E && offset <= 9'h00F) reserved    <= le16(reserved[15:8], rdData);
-                    if (offset == 9'h010)                     numFats     <= rdData;
-                    if (offset >= 9'h016 && offset <= 9'h017) fatSize16   <= le16(fatSize16[15:8], rdData);
+                    if (offset == 9'h010)                     twoFats     <= (rdData == 8'd2);
                     if (offset >= 9'h024 && offset <= 9'h027) fatSize     <= le32(fatSize[31:8], rdData);
                     if (offset >= 9'h02C && offset <= 9'h02F) rootCluster <= le32(rootCluster[31:8], rdData);
                 end
@@ -301,39 +331,47 @@ module fat32_locator #(
                     if (entryByte == 5'd5) ones <= rdData[3:0];
                     if (entryByte == 5'd20 || entryByte == 5'd21) clusHi <= le16(clusHi[15:8], rdData);
                     if (entryByte == 5'd26 || entryByte == 5'd27) clusLo <= le16(clusLo[15:8], rdData);
-                    if (entryByte >= 5'd28) fileSize <= le32(fileSize[31:8], rdData);
+                    // Size bytes 28..31 (lowest first) against FILE_BYTES.
+                    if (entryByte >= 5'd28)
+                        sizeOk <= (entryByte == 5'd28 || sizeOk) && (rdData == fileBytesByte(entryByte[1:0]));
                     if (entryByte == 5'd31) entryEnd <= 1'b1;
                 end
             end
 
             // ---- judge a finished directory entry (all its fields are in now) ----
+            // clusOffset: shift left one bit per clock until done (x secPerClus).
+            // A load below (hit or root) wins over a shift in the same clock.
+            if (shiftLeft != 3'd0) begin
+                clusOffset <= {clusOffset[30:0], 1'b0};
+                shiftLeft  <= shiftLeft - 3'd1;
+            end
             if (entryEnd && nameOk && fileNumOk) begin
-                if (fileSize == 32'(FILE_BYTES) && {clusHi, clusLo} >= 32'd2) begin
-                    hitValid   <= 1'b1;
+                if (sizeOk && {clusHi, clusLo} >= 32'd2) begin
+                    clusOffset <= clusMinus2;    // then shifted, then written
+                    shiftLeft  <= spcShift;
+                    hitPending <= 1'b1;
                     hitSlot    <= 4'(fileNum - 5'd1);
-                    hitCluster <= {clusHi, clusLo};
                 end else begin
                     sizeBad <= 1'b1;
                 end
             end
-            // Pipeline stage 1: cluster -> sector offset.
-            if (hitValid) begin
-                clusOffset <= (hitCluster - 32'd2) << spcShift;
-                hitValid2  <= 1'b1;
-                hitSlot2   <= hitSlot;
+            // Shifting done: the table write happens now (block above).
+            // (Entries are 32 bytes = hundreds of clocks apart, far more than
+            // the <= 8 clocks a hit takes, so hits never overlap.)
+            if (tableWe) begin
+                hitPending         <= 1'b0;
+                foundMask[hitSlot] <= 1'b1;
             end
-            // Pipeline stage 2 (table write, in the block above).
-            if (hitValid2) foundMask[hitSlot2] <= 1'b1;
 
             case (state)
                 S_WAIT_CARD:
                     if (sdReady) state <= S_MBR_REQ;
 
                 S_MBR_REQ: begin
-                    rdLba   <= 32'd0;
-                    rdStart <= 1'b1;
-                    offset  <= '0;
-                    sig     <= '0;
+                    rdLba    <= 32'd0;
+                    rdStart  <= 1'b1;
+                    offset   <= '0;
+                    fieldsOk <= 1'b1;
                     state   <= S_MBR_READ;
                 end
 
@@ -349,10 +387,10 @@ module fat32_locator #(
                     end
 
                 S_BOOT_REQ: begin
-                    rdLba   <= partStart;
-                    rdStart <= 1'b1;
-                    offset  <= '0;
-                    sig     <= '0;
+                    rdLba    <= dataStart;      // = partition start (from the MBR)
+                    rdStart  <= 1'b1;
+                    offset   <= '0;
+                    fieldsOk <= 1'b1;
                     state   <= S_BOOT_READ;
                 end
 
@@ -367,34 +405,36 @@ module fat32_locator #(
                         state <= S_FS_ERROR;
                     end
 
-                // One 32-bit add per clock keeps the carry chains short (timing).
+                // One add per clock, all through the shared adder (addSum).
                 S_CALC_FAT: begin
-                    dataStart <= partStart + {16'd0, reserved};
+                    dataStart <= addSum;        // partition start + reserved
                     state     <= S_CALC_DATA1;
                 end
                 S_CALC_DATA1: begin
-                    dataStart <= dataStart + fatSize;
+                    dataStart <= addSum;        // + fatSize
                     state     <= S_CALC_DATA2;
                 end
                 S_CALC_DATA2: begin
-                    if (numFats == 8'd2) dataStart <= dataStart + fatSize;
+                    if (twoFats) dataStart <= addSum;   // + fatSize again
                     state <= S_CALC_ROOT1;
                 end
                 S_CALC_ROOT1: begin
-                    clusOffset <= (rootCluster - 32'd2) << spcShift;
+                    clusOffset <= clusMinus2;   // rootCluster - 2, then shifted
+                    shiftLeft  <= spcShift;
                     state      <= S_CALC_ROOT2;
                 end
-                S_CALC_ROOT2: begin
-                    rootLba   <= dataStart + clusOffset;
-                    dirSector <= '0;
-                    endSeen   <= 1'b0;
-                    foundMask <= '0;
-                    sizeBad   <= 1'b0;
-                    state     <= S_DIR_REQ;
-                end
+                S_CALC_ROOT2:
+                    if (shiftLeft == 3'd0) begin
+                        rdLba     <= addSum;    // dataStart + clusOffset = root directory
+                        dirSector <= '0;
+                        endSeen   <= 1'b0;
+                        foundMask <= '0;
+                        sizeBad   <= 1'b0;
+                        state     <= S_DIR_REQ;
+                    end
 
                 S_DIR_REQ: begin
-                    rdLba   <= rootLba + {24'd0, dirSector};
+                    // rdLba already holds this sector (set in S_CALC_ROOT2 / S_DIR_NEXT)
                     rdStart <= 1'b1;
                     offset  <= '0;
                     state   <= S_DIR_READ;
@@ -408,6 +448,7 @@ module fat32_locator #(
                     if (endSeen || dirSector == secPerClus - 8'd1) state <= S_DIR_CHECK;
                     else begin
                         dirSector <= dirSector + 8'd1;
+                        rdLba     <= rdLba + 32'd1;   // the root's sectors are consecutive
                         state     <= S_DIR_REQ;
                     end
 

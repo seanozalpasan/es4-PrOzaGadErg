@@ -81,70 +81,103 @@ module shake_detector #(
   localparam logic [1:0] STILL = 2'd0, LIGHT = 2'd1, HARD = 2'd2;
 
   // ---------------------------------------------------------------------------
-  // Stage 1a (on pkt_valid): absolute change on each axis
-  // Stage 1b (one clk later): jerk = sum of the three, clipped
+  // Stage 1: jerk = |dAx| + |dAy| + |dAz|, clipped. ONE AXIS PER CLOCK.
   // ---------------------------------------------------------------------------
-  // Split over two clocks so the subtract / negate / add / compare chain is
-  // short enough for a 25 MHz clock. Costs nothing: samples come every 10 ms.
+  // Samples come only every 10 ms, so one subtractor and one adder are
+  // shared by the three axes, one axis per clock, instead of three of each
+  // working at once. That roughly halves this stage's logic (the design was
+  // nearly out of space on the iCE40). The result is the same.
+  //
+  // Clock by clock after pkt_valid (t0):
+  //   t1..t3  diff  <= A - prev for axis x, y, z (one per clock)
+  //   t2..t4  sum   <= sum + |diff|
+  //   t5      jerk  <= sum clipped to JERK_CLIP; jerk_valid pulses
+  // accel_x/y/z must stay steady for 3 clocks after pkt_valid. They do: the
+  // parser's outputs only change when the next packet's bytes arrive, ~8 ms
+  // later.
+  //
+  // The previous sample is kept in a 3-entry rotating register (prev[0] is
+  // always the axis being worked on), so it needs no multiplexer: after
+  // three rotations it holds the new x, y, z in order again.
   //
   // Differences of two int16 values need 17 bits. Their absolute value fits
   // in 17 bits unsigned, and the sum of three in 19 bits.
-  logic signed [15:0] prev_x, prev_y, prev_z;
+  logic signed [15:0] prev [0:2];            // [0] = axis being worked on
   logic               have_prev;             // false until the first sample
+  logic               use_diff;              // this sample has a previous one
 
-  logic signed [16:0] dx, dy, dz;
+  logic [1:0]         axis;                  // 0 x, 1 y, 2 z
+  logic               run;                   // axes still to subtract
+  logic signed [15:0] cur;                   // this axis' new sample
   always_comb begin
-    // 17'(signed value) sign-extends to 17 bits before subtracting
-    dx = 17'(accel_x) - 17'(prev_x);
-    dy = 17'(accel_y) - 17'(prev_y);
-    dz = 17'(accel_z) - 17'(prev_z);
+    case (axis)
+      2'd0:    cur = accel_x;
+      2'd1:    cur = accel_y;
+      default: cur = accel_z;
+    endcase
   end
 
-  logic [16:0] abs_dx, abs_dy, abs_dz;       // registered
-  logic        abs_valid;                    // 1-clk pulse, 1 clk after pkt_valid
+  logic signed [16:0] diff;                  // registered A - prev, one axis
+  logic               diff_valid, diff_last; // diff holds an axis / the z axis
 
   always_ff @(posedge clk) begin
-    abs_valid <= 1'b0;
+    diff_valid <= 1'b0;
+    diff_last  <= 1'b0;
     if (rst) begin
+      run       <= 1'b0;
+      axis      <= 2'd0;
       have_prev <= 1'b0;
-      prev_x    <= '0;
-      prev_y    <= '0;
-      prev_z    <= '0;
-      abs_dx    <= '0;
-      abs_dy    <= '0;
-      abs_dz    <= '0;
+      use_diff  <= 1'b0;
+      for (int i = 0; i < 3; i++) prev[i] <= '0;
+      diff      <= '0;
     end else if (pkt_valid) begin
-      prev_x    <= accel_x;
-      prev_y    <= accel_y;
-      prev_z    <= accel_z;
+      run       <= 1'b1;
+      axis      <= 2'd0;
+      use_diff  <= have_prev;
       have_prev <= 1'b1;
-      abs_valid <= 1'b1;
-      if (!have_prev) begin                  // nothing to compare yet
-        abs_dx <= '0;
-        abs_dy <= '0;
-        abs_dz <= '0;
-      end else begin
-        abs_dx <= (dx < 0) ? 17'(-dx) : 17'(dx);
-        abs_dy <= (dy < 0) ? 17'(-dy) : 17'(dy);
-        abs_dz <= (dz < 0) ? 17'(-dz) : 17'(dz);
-      end
+    end else if (run) begin
+      // 17'(signed value) sign-extends to 17 bits before subtracting
+      diff       <= 17'(cur) - 17'(prev[0]);
+      diff_valid <= 1'b1;
+      diff_last  <= (axis == 2'd2);
+      prev[0]    <= prev[1];                 // rotate: next axis to the front,
+      prev[1]    <= prev[2];
+      prev[2]    <= cur;                     // this axis' new value to the back
+      axis       <= axis + 2'd1;
+      if (axis == 2'd2) run <= 1'b0;
     end
   end
 
-  logic [18:0] jerk_raw;
-  assign jerk_raw = 19'(abs_dx) + 19'(abs_dy) + 19'(abs_dz);
+  // Running sum of |diff|. On the very first sample there is nothing to
+  // compare with, so it adds nothing (jerk = 0), as before.
+  logic [18:0] sum;
+  logic        sum_done;                     // sum holds all three axes
+  logic        diff_neg;
+  logic [18:0] diff_ext;
+  assign diff_neg = diff[16];
+  assign diff_ext = 19'(diff);               // sign-extended
+  always_ff @(posedge clk) begin
+    sum_done <= 1'b0;
+    if (rst || pkt_valid) begin
+      sum <= '0;
+    end else if (diff_valid) begin
+      // sum + |diff| written as add-or-subtract, so it maps to one adder
+      if (use_diff) sum <= diff_neg ? sum - diff_ext : sum + diff_ext;
+      sum_done <= diff_last;
+    end
+  end
 
   logic [CLIP_W-1:0] jerk;        // clipped jerk, registered
-  logic              jerk_valid;  // 1-clk pulse, 2 clks after pkt_valid
+  logic              jerk_valid;  // 1-clk pulse, 5 clks after pkt_valid
 
   always_ff @(posedge clk) begin
     jerk_valid <= 1'b0;
     if (rst) begin
       jerk <= '0;
-    end else if (abs_valid) begin
+    end else if (sum_done) begin
       jerk_valid <= 1'b1;
-      if (jerk_raw > 19'(JERK_CLIP)) jerk <= CLIP_W'(JERK_CLIP);
-      else                           jerk <= CLIP_W'(jerk_raw);
+      if (sum > 19'(JERK_CLIP)) jerk <= CLIP_W'(JERK_CLIP);
+      else                      jerk <= CLIP_W'(sum);
     end
   end
 
@@ -175,9 +208,13 @@ module shake_detector #(
   end
 
   logic [CNT_W-1:0] up_cnt, down_cnt, step_cnt;
-  logic [CNT_W-1:0] step_period;
-  assign step_period = (shake_level == HARD) ? CNT_W'(HARD_STEP_PKTS)
-                                             : CNT_W'(LIGHT_STEP_PKTS);
+  // Time for an erase step? Each level's period is compared as a constant
+  // (cheaper than comparing against a value picked by the level). It is
+  // ">=", not "==", so a switch from light to hard with step_cnt already past
+  // the hard period still steps at once instead of waiting for a wrap.
+  logic step_due;
+  assign step_due = (shake_level == HARD) ? (step_cnt >= CNT_W'(HARD_STEP_PKTS - 1))
+                                          : (step_cnt >= CNT_W'(LIGHT_STEP_PKTS - 1));
 
   always_ff @(posedge clk) begin
     erase_step <= 1'b0;
@@ -207,7 +244,7 @@ module shake_detector #(
       // after the shake starts.
       if (shake_level == STILL) begin
         step_cnt <= '0;
-      end else if (step_cnt >= step_period - 1'b1) begin
+      end else if (step_due) begin
         step_cnt   <= '0;
         erase_step <= 1'b1;
       end else begin

@@ -39,8 +39,12 @@
 //     ~8 ms apart, so a gap always means "a new packet starts next". This
 //     also cleans up after a lost byte (byte_err from the UART).
 //
-// All outputs except the pulses are registered and change only when a
-// packet with a good checksum arrives.
+// The angle and acceleration outputs come straight from the byte buffer the
+// packet is collected into (no second copy: that saved ~48 logic cells on a
+// nearly full iCE40). So they are valid WITH pkt_valid and stay put for the
+// ~8 ms until the next packet's bytes start arriving; during a packet, or
+// after a bad checksum, they can hold a mix of old and new bytes. Read them
+// only on pkt_valid (shake_detector does, within 3 clocks).
 // =============================================================================
 module bno085_rvc_parser #(
   parameter int CLK_HZ = 12_000_000,  // frequency of clk, in Hz
@@ -54,7 +58,7 @@ module bno085_rvc_parser #(
   input  logic              rx_valid,  // 1-clk pulse per received byte
   input  logic              byte_err,  // 1-clk pulse: a byte was lost (framing error)
 
-  // Decoded fields of the last good packet
+  // Decoded fields of the last good packet (read them on pkt_valid; see header)
   output logic [7:0]        index,
   output logic signed [15:0] yaw,      // 0.01 deg
   output logic signed [15:0] pitch,    // 0.01 deg
@@ -63,7 +67,7 @@ module bno085_rvc_parser #(
   output logic signed [15:0] accel_y,  // mg
   output logic signed [15:0] accel_z,  // mg
 
-  output logic              pkt_valid, // 1-clk pulse: good packet, fields above just updated
+  output logic              pkt_valid, // 1-clk pulse: good packet, fields above valid now
   output logic              chk_err,   // 1-clk pulse: packet dropped, bad checksum
   output logic              dropped    // 1-clk pulse with pkt_valid: index skipped ahead,
                                        // so at least one packet was lost before this one
@@ -99,17 +103,14 @@ module bno085_rvc_parser #(
   logic [GAP_W-1:0] idle_cnt;      // clocks since the last byte
   logic       have_prev;           // we have seen at least one good packet
 
-  // Fields assembled from the stored bytes (little-endian: low byte first).
+  // Fields straight from the stored bytes (little-endian: low byte first).
   // body[0] is the index; each 16-bit field is {high byte, low byte}.
-  logic signed [15:0] f_yaw, f_pitch, f_roll, f_ax, f_ay, f_az;
-  always_comb begin
-    f_yaw   = {body[2],  body[1]};
-    f_pitch = {body[4],  body[3]};
-    f_roll  = {body[6],  body[5]};
-    f_ax    = {body[8],  body[7]};
-    f_ay    = {body[10], body[9]};
-    f_az    = {body[12], body[11]};
-  end
+  assign yaw     = {body[2],  body[1]};
+  assign pitch   = {body[4],  body[3]};
+  assign roll    = {body[6],  body[5]};
+  assign accel_x = {body[8],  body[7]};
+  assign accel_y = {body[10], body[9]};
+  assign accel_z = {body[12], body[11]};
 
   // ---------------------------------------------------------------------------
   // Idle-gap timer: counts clocks since the last byte, saturates at GAP_CLKS.
@@ -137,12 +138,6 @@ module bno085_rvc_parser #(
       sum       <= '0;
       have_prev <= 1'b0;
       index     <= '0;
-      yaw       <= '0;
-      pitch     <= '0;
-      roll      <= '0;
-      accel_x   <= '0;
-      accel_y   <= '0;
-      accel_z   <= '0;
     end else if (byte_err || (gap_timeout && state != HUNT_AA1)) begin
       // Lost a byte, or the line went quiet mid-packet: start over.
       state <= HUNT_AA1;
@@ -172,13 +167,7 @@ module bno085_rvc_parser #(
               pkt_valid <= 1'b1;
               dropped   <= have_prev && (body[0] != index + 8'd1);
               have_prev <= 1'b1;
-              index     <= body[0];
-              yaw       <= f_yaw;
-              pitch     <= f_pitch;
-              roll      <= f_roll;
-              accel_x   <= f_ax;
-              accel_y   <= f_ay;
-              accel_z   <= f_az;
+              index     <= body[0];   // kept for `dropped` on the next packet
             end else begin
               chk_err <= 1'b1;
             end

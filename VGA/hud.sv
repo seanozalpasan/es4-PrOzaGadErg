@@ -23,6 +23,7 @@ module hud #(
     parameter int MARGIN      = 2,    // gap between the frame and the box
     parameter int GROUP_PITCH = 100   // distance from one group to the next
 ) (
+    input  logic       clk,
     input  logic [9:0] rowh,
     input  logic [9:0] colh,
     input  logic [5:0] color,   // currently selected color
@@ -48,24 +49,29 @@ module hud #(
     // run in parallel. Only one 5-bit subtraction follows. The serial version
     // (compare -> subtract -> compare -> subtract) was too slow for 25 MHz.
     //
-    // xg0..xg3[k] = "colh is at or past cell k of group 0..3"; yg[k] likewise for rows.
+    // Even so, compare -> pick group/cell -> origin -> subtract -> box test
+    // came close to a whole 39.7 ns pixel clock, so it is split in 2 stages:
+    //   stage 1: the comparisons and the group/cell choice, REGISTERED
+    //   stage 2: offset inside the cell, box/frame tests, color
+    // Stage 1 works one pixel AHEAD so its registered answer arrives exactly
+    // with the pixel it is for: comparing "colh >= X - 1" now is the same as
+    // "next column >= X". Rows only change at column 0, far left of the
+    // picker, so the row comparisons are simply registered (same row).
+    //
+    // xg0..xg3[k] = "next column is at or past cell k of group 0..3"; yg[k] likewise for rows.
     logic [4:0] xg0, xg1, xg2, xg3, yg;
     for (genvar k = 0; k < 5; k++) begin : g_cmp
-        assign xg0[k] = (colh >= cell_x(0, k));
-        assign xg1[k] = (colh >= cell_x(1, k));
-        assign xg2[k] = (colh >= cell_x(2, k));
-        assign xg3[k] = (colh >= cell_x(3, k));
+        assign xg0[k] = (colh >= cell_x(0, k) - 10'd1);
+        assign xg1[k] = (colh >= cell_x(1, k) - 10'd1);
+        assign xg2[k] = (colh >= cell_x(2, k) - 10'd1);
+        assign xg3[k] = (colh >= cell_x(3, k) - 10'd1);
         assign yg[k]  = (rowh >= cell_y(k));
     end
 
+    // ---------------- stage 1: which group / cell (for the next pixel) ----
     logic [1:0] group, box_col, box_row;
     logic [4:0] xg;              // the xg* compares for the group we are in
-    logic [9:0] x_origin;        // screen column where the current cell starts
-    logic [9:0] y_origin;        // screen row where the current cell starts
-    logic [4:0] sx, sy;          // position inside the current cell (0..CELL-1)
     logic       in_x, in_y;      // inside a group horizontally / inside the picker vertically
-    logic [5:0] index;
-    logic       in_box, on_frame;
 
     always_comb begin
         // Groups start left to right, so the group is the last one we are past.
@@ -87,25 +93,44 @@ module hud #(
 
         in_x = xg[0] && !xg[4];      // not left of the picker, not in a gap or past it
         in_y = yg[0] && !yg[4];
+    end
 
+    logic [1:0] groupQ, box_colQ, box_rowQ;   // for the current pixel now
+    logic       in_xQ, in_yQ;
+    always_ff @(posedge clk) begin
+        groupQ   <= group;
+        box_colQ <= box_col;
+        box_rowQ <= box_row;
+        in_xQ    <= in_x;
+        in_yQ    <= in_y;
+    end
+
+    // ---------------- stage 2: position in the cell, color ----------------
+    logic [9:0] x_origin;        // screen column where the current cell starts
+    logic [9:0] y_origin;        // screen row where the current cell starts
+    logic [4:0] sx, sy;          // position inside the current cell (0..CELL-1)
+    logic [5:0] index;
+    logic       in_box, on_frame;
+
+    always_comb begin
         // Where the current cell starts: a lookup among 16 constants (no multiply).
         x_origin = cell_x(0, 0);
         for (int i = 0; i < 16; i++)
-            if ({group, box_col} == 4'(i)) x_origin = cell_x(i / 4, i % 4);
+            if ({groupQ, box_colQ} == 4'(i)) x_origin = cell_x(i / 4, i % 4);
         y_origin = cell_y(0);
         for (int i = 0; i < 4; i++)
-            if (box_row == 2'(i)) y_origin = cell_y(i);
+            if (box_rowQ == 2'(i)) y_origin = cell_y(i);
 
         // Offset inside the cell. It is always 0..CELL-1, so only the low 5 bits matter.
         sx = colh[4:0] - x_origin[4:0];
         sy = rowh[4:0] - y_origin[4:0];
 
-        index    = {group, box_row, box_col};
+        index    = {groupQ, box_rowQ, box_colQ};
         in_box   = (sx >= BOX_LO) && (sx < BOX_HI) && (sy >= BOX_LO) && (sy < BOX_HI);
         on_frame = (sx == 5'd0) || (sx == LAST) || (sy == 5'd0) || (sy == LAST);
 
         rgbh = 6'b000000;   // black between boxes and outside the picker
-        if (in_x && in_y) begin
+        if (in_xQ && in_yQ) begin
             if (in_box)
                 rgbh = index;                       // the color box itself, full size
             else if (on_frame && index == color)
