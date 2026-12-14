@@ -248,11 +248,15 @@ module top (
         .pixReq(clrReq), .pixX(clrX), .pixY(clrY), .pixAck(clrAck));
 
     // ---------------- Shake-To-Erase (BNO085 IMU) ----------------
-    // imu_top (from the seanIMU branch, unchanged) turns shaking into
-    // eraseStep pulses: about 1 per second for a light shake, about 3 per
-    // second for a hard one. Each pulse makes canvas_eraser fade the canvas
-    // on screen one step toward white; 3 steps = blank. A disconnected IMU
-    // never erases (imu_top holds its detector in reset without packets).
+    // Shaking garbles the canvas on screen a little more with every step,
+    // until it is white (canvas_eraser.sv). Two kinds of step:
+    //   fade : eraseStep from imu_top, ~1/s light shake, ~3/s hard. A random
+    //          half of the drawn pixels gets one step whiter (every 4th
+    //          fade: all of them), so it is white after at most 12 fades.
+    //   drip : shiftStep from shift_pacer, 5/s light, 10/s hard. A random
+    //          half of the drawn pixels moves down one row.
+    // A disconnected IMU never erases (imu_top holds its detector in reset
+    // without packets, so shakeLevel stays 0).
     localparam int IMU_CLK_HZ = 25_175_000;
 
     // Power-up: hold the sensor in reset for the first ~10 ms after
@@ -266,23 +270,27 @@ module top (
         if (imuRstCnt != IMU_RST_W'(IMU_RST_CLKS)) imuRstCnt <= imuRstCnt + 1'b1;
     assign imuRstN = (imuRstCnt == IMU_RST_W'(IMU_RST_CLKS));
 
-    // Only erase_step is used. The other outputs (shake level, angles, ...)
-    // are left open; yosys removes the logic that only fed them.
-    logic eraseStep;
+    // Only erase_step and shake_level are used. The other outputs (angles,
+    // ...) are left open; yosys removes the logic that only fed them.
+    logic       eraseStep, shiftStep;
+    logic [1:0] shakeLevel;
     imu_top #(.CLK_HZ(IMU_CLK_HZ)) imu (
         .clk(pixclk), .rst(rst), .imu_rx(imuRx),
         .erase_step(eraseStep),
-        .shake_level(), .shake_active(), .shake_strength(), .imu_alive(),
+        .shake_level(shakeLevel), .shake_active(), .shake_strength(), .imu_alive(),
         .accel_x(), .accel_y(), .accel_z(), .yaw(), .pitch(), .roll(),
         .link_err());
 
-    // A fade pass only starts when nothing else uses the host port (same
-    // rule as the clear; a clear button press wins a tie). A step that
-    // arrives meanwhile is held by the eraser and runs afterwards.
+    shift_pacer #(.CLK_HZ(IMU_CLK_HZ), .LIGHT_PER_S(5), .HARD_PER_S(10)) dripPacer (
+        .clk(pixclk), .rst(rst), .shakeLevel(shakeLevel), .shiftStep(shiftStep));
+
+    // A pass only starts when nothing else uses the host port (same rule as
+    // the clear; a clear button press wins a tie). A step that arrives
+    // meanwhile is held by the eraser and runs afterwards.
     logic erStart, erDone, erChanged;
     canvas_eraser eraser (
         .clk(pixclk), .rst(rst),
-        .fadeStep(eraseStep),
+        .fadeStep(eraseStep), .shiftStep(shiftStep),
         .canStart(!smBusy && !saveBusy && !loadBusy && !clrBusy && !clearBtn),
         .starting(erStart), .busy(erBusy), .done(erDone), .changed(erChanged),
         .pixReq(erReq), .pixWe(erWe), .pixX(erX), .pixY(erY),
