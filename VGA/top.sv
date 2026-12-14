@@ -51,17 +51,18 @@ module top (
     // With a card, saves and loads always use canvas file 0 (the working
     // canvas: see slot_manager.sv).
 
-    logic       clrBusy, clrReq, clrAck;   // canvas_clearer writes white
-    logic [7:0] clrX, clrY;
-
-    // One canvas host port, three users; they never run at the same time
-    // (slot_manager waits for a clear, and a clear only starts when idle).
+    // One canvas host port, two users (the saver reads, the loader writes);
+    // they never run at the same time (slot_manager runs one at a time).
     logic       hostAck;
     logic [5:0] hostRdata;
-    assign pixValid = hostAck && !loadBusy && !clrBusy;
+    assign pixValid = hostAck && !loadBusy;
     assign ldAck    = hostAck && loadBusy;
-    assign clrAck   = hostAck && clrBusy;
     assign pixColor = hostRdata;
+
+    // Edit mode (buttons[3], press to enter, press again to leave): the pen is
+    // up and a blinking marker shows the cursor, so the cursor can be moved
+    // around without changing the drawing. Declared here: used by the canvas.
+    logic editMode = 1'b0;
 
     //outputs to the display
     logic [5:0] rgb;
@@ -98,15 +99,15 @@ module top (
     pattern_gen screen(.clk(pixclk), .rst(rst), .cursorX(cursorX),
                         .cursorY(cursorY), .color(color), .thiccness(thiccness),
                         .valid(valid), .row(row), .col(col), .rgb(rgb), .file(fileSelect),
-                        .penDown(!loadBusy && !clrBusy),  // pen up while loading / clearing
-                        .hostReq(loadBusy ? ldReq : (clrBusy ? clrReq : pixReq)),
-                        .hostWe(loadBusy || clrBusy),
-                        // the clear works on the canvas on screen (file 0 with a card)
-                        .hostFile(clrBusy ? fileSelect : 2'd0),
+                        .penDown(!loadBusy && !editMode),  // pen up while loading / in edit mode
+                        .editMode(editMode),
+                        .hostReq(loadBusy ? ldReq : pixReq),
+                        .hostWe(loadBusy),
+                        .hostFile(2'd0),                   // with a card: the working canvas, file 0
                         .hudSlot(hudSlot), .hudNum(hudNum), .hudStatus(hudStatus),
-                        .hostX(loadBusy ? ldX : (clrBusy ? clrX : pixX)),
-                        .hostY(loadBusy ? ldY : (clrBusy ? clrY : pixY)),
-                        .hostWdata(clrBusy ? 6'b111111 : ldColor), .hostAck(hostAck), .hostRdata(hostRdata));
+                        .hostX(loadBusy ? ldX : pixX),
+                        .hostY(loadBusy ? ldY : pixY),
+                        .hostWdata(ldColor), .hostAck(hostAck), .hostRdata(hostRdata));
 
     vga myvga(.pixclk(pixclk), .valid(valid), .row(row), .col(col), .vsync(vsync), .hsync(hsync));
     // Register every VGA output so the pins change once, cleanly, on each pixel
@@ -189,38 +190,42 @@ module top (
     buttonPress #(.CLK_HZ(25_175_000)) saveButton(.clk(pixclk), .btn_raw(buttons[0]),
                         .pressed(saveBtn));
 
+    // buttons[3] (pin 36): edit mode on / off. Same treatment as the other
+    // buttons: synchronized and debounced, one pulse per press.
+    logic modeBtn;
+    buttonPress #(.CLK_HZ(25_175_000)) modeButton(.clk(pixclk), .btn_raw(buttons[3]),
+                        .pressed(modeBtn));
+
+    always_ff @(posedge pixclk) begin
+        if (rst)          editMode <= 1'b0;
+        else if (modeBtn) editMode <= ~editMode;
+    end
+
     // "The drawing may have changed": the brush always paints under the
-    // cursor, so only a change of cursor, color or thickness can change it.
+    // cursor (unless the pen is up), so only a change of cursor, color or
+    // thickness can change it, and only while the pen is down. In edit mode
+    // none of that touches the canvas, so none of it counts. Leaving edit mode
+    // puts the pen down again: the brush paints at the cursor right then, so
+    // that counts as a change.
     logic [9:0] lastX, lastY;
     logic [5:0] lastColor;
     logic [2:0] lastThicc;
-    logic       edit, clrDone;
+    logic       edit, editModeQ;
     always_ff @(posedge pixclk) begin
         lastX     <= cursorX;
         lastY     <= cursorY;
         lastColor <= color;
         lastThicc <= thiccness;
-        edit <= (cursorX != lastX) || (cursorY != lastY) ||
-                (color != lastColor) || (thiccness != lastThicc) ||
-                clrDone;                     // a cleared canvas gets autosaved too
+        editModeQ <= editMode;
+        edit <= (!editMode && ((cursorX != lastX) || (cursorY != lastY) ||
+                               (color != lastColor) || (thiccness != lastThicc)))
+             || (editModeQ && !editMode);    // just left edit mode
     end
-
-    // buttons[3] (pin 36): clear the canvas on screen to white. The cursor stays where
-    // it is (it lives in the encoder counters). Only when nothing else is
-    // running, so the clear never cuts into a save or load.
-    logic clearBtn, clrStart;
-    buttonPress #(.CLK_HZ(25_175_000)) clearButton(.clk(pixclk), .btn_raw(buttons[3]),
-                        .pressed(clearBtn));
-    assign clrStart = clearBtn && !smBusy && !saveBusy && !loadBusy;
-
-    canvas_clearer clearer (
-        .clk(pixclk), .rst(rst), .start(clrStart), .busy(clrBusy), .done(clrDone),
-        .pixReq(clrReq), .pixX(clrX), .pixY(clrY), .pixAck(clrAck));
 
     slot_manager #(.CLK_HZ(25_175_000)) slots (
         .clk(pixclk), .rst(rst),
         .nextBtn(nextFile), .saveBtn(saveBtn), .edit(edit), .fsReady(fsReady),
-        .clearBusy(clrBusy || clrStart),
+        .clearBusy(1'b0),                 // the clear function was removed
         .saveStart(saveStart), .loadStart(loadStart),
         .saveBusy(saveBusy), .saveDone(saveDone), .saveFailed(saveFailed),
         .loadBusy(loadBusy), .loadDone(loadDone), .loadBad(loadBad), .loadFailed(loadFailed),
