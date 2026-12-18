@@ -1,3 +1,9 @@
+//---------------------------------------------
+// File:    
+// Author:  
+// Description: 
+//---------------------------------------------
+
 module cap #(
     parameter int INIT = 0               // starting position (e.g. canvas center)
 ) (

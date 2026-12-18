@@ -1,3 +1,9 @@
+//---------------------------------------------
+// File:    
+// Author:  
+// Description: 
+//---------------------------------------------
+
 // One push button -> a single 1-clock `pressed` pulse per press.
 //
 // Why not just use the button as a clock (always_ff @(negedge button))?

@@ -1,3 +1,9 @@
+//---------------------------------------------
+// File:    
+// Author:  
+// Description: 
+//---------------------------------------------
+
 // Clears one canvas file to white through the canvas host port: one write
 // per pixel, row by row. About 43,200 x ~8 clocks = ~14 ms at 25 MHz, i.e.
 // it looks instant. Only the chosen file is touched (canvas.sv's own clear

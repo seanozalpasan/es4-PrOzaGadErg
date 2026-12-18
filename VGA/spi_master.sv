@@ -1,3 +1,9 @@
+//---------------------------------------------
+// File:    
+// Author:  
+// Description: 
+//---------------------------------------------
+
 // SPI master, mode 0 (CPOL 0, CPHA 0), MSB first, one byte per `start`.
 // Used to talk to the microSD card. SPI is full duplex: every byte sent
 // clocks one byte back in, so "read a byte" means "send 0xFF and look at rxByte".

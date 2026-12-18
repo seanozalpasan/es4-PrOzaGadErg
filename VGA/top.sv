@@ -1,4 +1,9 @@
-//Sean Ozalpasan, Steven Bagade, Winslow Proctor, Reid Eichberg
+//---------------------------------------------
+// File:    top.sv
+// Author:  Steven Bagade, Reid Eichberg, Sean Ozalpasan, Winslow Proctor
+// Description: 
+//---------------------------------------------
+
 module top (
     input logic clk,
     input logic colorEncA, colorEncB, xEncA, xEncB, yEncA, yEncB, thiccEncA, thiccEncB,

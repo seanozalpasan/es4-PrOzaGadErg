@@ -1,3 +1,9 @@
+//---------------------------------------------
+// File:    
+// Author:  
+// Description: 
+//---------------------------------------------
+
 // SHIFT = log2(screen pixels per bitmap pixel): 2 -> 64 px icon, 1 -> 32 px.
 module saveFileIcon #(
     parameter int SHIFT = 2

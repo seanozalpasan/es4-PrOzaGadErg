@@ -1,3 +1,9 @@
+//---------------------------------------------
+// File:    
+// Author:  
+// Description: 
+//---------------------------------------------
+
 // Shows the SD card status on the onboard RGB LED (one color at a time):
 //   blue        : initializing (no result yet)
 //   green       : card ready

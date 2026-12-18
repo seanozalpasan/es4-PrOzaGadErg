@@ -1,3 +1,9 @@
+//---------------------------------------------
+// File:    
+// Author:  
+// Description: 
+//---------------------------------------------
+
 // Finds the save files on the SD card's FAT32 filesystem, read-only.
 //   Step 3: MBR + FAT32 boot sector -> filesystem geometry.
 //   Step 4: scan the root directory for DRAW01.BMP .. DRAW16.BMP and store

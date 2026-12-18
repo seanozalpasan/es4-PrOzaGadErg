@@ -1,3 +1,9 @@
+//---------------------------------------------
+// File:    
+// Author:  
+// Description: 
+//---------------------------------------------
+
 module thicknessIcon (
     input  logic [7:0] row,
     input  logic [5:0] col,

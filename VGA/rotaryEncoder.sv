@@ -1,3 +1,9 @@
+//---------------------------------------------
+// File:    
+// Author:  
+// Description: 
+//---------------------------------------------
+
 // EC11 rotary encoder -> 6-bit color index for the HUD picker.
 //
 // Pipeline:  raw pin -> 2-FF synchronizer -> debounce -> quadrature decode

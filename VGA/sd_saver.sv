@@ -1,3 +1,9 @@
+//---------------------------------------------
+// File:    
+// Author:  
+// Description: 
+//---------------------------------------------
+
 // Writes one drawing to its DRAWxx.BMP file on the SD card.
 //
 // The file is SECTORS consecutive sectors starting at fileLba (the files are

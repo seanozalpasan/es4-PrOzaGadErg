@@ -1,3 +1,9 @@
+//---------------------------------------------
+// File:    
+// Author:  
+// Description: 
+//---------------------------------------------
+
 module pattern_gen (
     input logic clk,
     input logic rst,      // active high: clears all 3 canvas files to white

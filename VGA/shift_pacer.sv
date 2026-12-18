@@ -1,3 +1,9 @@
+//---------------------------------------------
+// File:    
+// Author:  
+// Description: 
+//---------------------------------------------
+
 // Shake-To-Erase: paces the "drip" (shift-down) steps while the IMU is
 // being shaken. Runs beside shake_detector and only reads its shake_level,
 // so the tuned shake thresholds and fade-step rates are not touched.

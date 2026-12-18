@@ -1,3 +1,9 @@
+//---------------------------------------------
+// File:    
+// Author:  
+// Description: 
+//---------------------------------------------
+
 // Left HUD column (screen columns 0..79): the save slots and the SD status.
 //
 //   rows  8..23   status bar: the onboard LED's color (blue = busy,

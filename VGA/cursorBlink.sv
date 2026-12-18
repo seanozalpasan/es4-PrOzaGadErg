@@ -1,3 +1,9 @@
+//---------------------------------------------
+// File:    
+// Author:  
+// Description: 
+//---------------------------------------------
+
 // Blinking cursor marker for edit mode. DISPLAY ONLY: it never touches the
 // canvas memory, it just tells pattern_gen "this screen pixel is part of the
 // cursor block" (`hit`) and which color it is right now (`white`).

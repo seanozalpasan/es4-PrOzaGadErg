@@ -1,3 +1,9 @@
+//---------------------------------------------
+// File:    
+// Author:  
+// Description: 
+//---------------------------------------------
+
 // Decides which drawing is on screen, and when to save and load it.
 //
 // SD mode (card ready and the first load done): there are NUM_SLOTS drawings,

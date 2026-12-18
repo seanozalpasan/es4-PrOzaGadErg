@@ -1,3 +1,9 @@
+//---------------------------------------------
+// File:    
+// Author:  
+// Description: 
+//---------------------------------------------
+
 // Cursor position for one axis, kept inside 0..lim-1 with wrap-around.
 //
 // `in` is a rotaryEncoder's raw `out`. That count runs free (0..511, then

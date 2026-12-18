@@ -1,3 +1,9 @@
+//---------------------------------------------
+// File:    
+// Author:  
+// Description: 
+//---------------------------------------------
+
 module hudRightSide (
     input logic [9:0] rowr,
     input logic [9:0] colr,

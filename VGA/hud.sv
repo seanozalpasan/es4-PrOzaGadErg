@@ -1,3 +1,9 @@
+//---------------------------------------------
+// File:    
+// Author:  
+// Description: 
+//---------------------------------------------
+
 // HUD color picker: 4 groups of 4x4 color boxes = all 64 colors (RRGGBB).
 //
 // Layout (rowh/colh are raw screen coordinates):
