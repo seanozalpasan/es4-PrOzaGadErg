@@ -3,7 +3,7 @@
 // Author: Steven and Reid
 // Description: This handles the logic for when the rotary encoder
 //              button is pressed. The button is debounced in
-//              rotaryEncoder.sv 
+//              rotaryEncoder.sv.
 //---------------------------------------------
 
 // One push button -> a single 1-clock `pressed` pulse per press.

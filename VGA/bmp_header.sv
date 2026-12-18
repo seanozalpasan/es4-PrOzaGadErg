@@ -1,6 +1,6 @@
 //---------------------------------------------
 // File: bmp_header.sv    
-// Author: Winslow
+// Author: Sean and Claude
 // Description: This serves as a lookup table that saves the data
 //              associated with each of the save files. It saves the
 //              first 310 bytes of a save file. 14 are for the file
