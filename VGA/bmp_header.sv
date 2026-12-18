@@ -5,7 +5,8 @@
 //              associated with each of the save files. It saves the
 //              first 310 bytes of a save file. 14 are for the file
 //              header, 40 are for the image header, and 256 are
-//              for the color palette.
+//              for the color palette. This is used by sd_saver
+//              and sd_loader.
 //---------------------------------------------
 
 // The constant header of our save files: an 8-bit indexed BMP, WIDTH x HEIGHT,
