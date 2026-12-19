@@ -1,7 +1,10 @@
 //---------------------------------------------
-// File:    
-// Author:  
-// Description: 
+// File: cursorBlink.sv
+// Author: Steven
+// Description: does not use the canvas memory. The row and col come
+//              from the VGA counters and pattern_gen. The outputs
+//              tell pattern_gen if edit mod is on and it blinks
+//              between black and white.
 //---------------------------------------------
 
 // Blinking cursor marker for edit mode. DISPLAY ONLY: it never touches the

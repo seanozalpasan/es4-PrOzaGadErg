@@ -1,7 +1,12 @@
 //---------------------------------------------
-// File:    
-// Author:  
-// Description: 
+// File: wrap.sv   
+// Author: Sean and Reid 
+// Description: similar logic to the cap.sv module. However, this
+                converts the rotary encoder count into a cursor
+                position which may need to wrap around the screen.
+                A clockwise rotation results in adding 1 to the position
+                and a counterclockwise rotation results in subtracting
+                1 from the position.
 //---------------------------------------------
 
 // Cursor position for one axis, kept inside 0..lim-1 with wrap-around.

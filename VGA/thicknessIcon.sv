@@ -1,7 +1,10 @@
 //---------------------------------------------
-// File:    
-// Author:  
-// Description: 
+// File: thicknessIcon.sv
+// Author: Winslow 
+// Description: creates the thickness bar on the right hand side
+//              of the HUD and dynamically changes in response
+//              to how thick the brush is which is controlled through
+//              a rotary encoder.
 //---------------------------------------------
 
 module thicknessIcon (

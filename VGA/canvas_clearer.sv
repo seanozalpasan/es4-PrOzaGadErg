@@ -1,7 +1,8 @@
 //---------------------------------------------
 // File:    
 // Author:  
-// Description: 
+// Description: deprecated file, was used before the
+//              erase feature was implemented
 //---------------------------------------------
 
 // Clears one canvas file to white through the canvas host port: one write

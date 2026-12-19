@@ -1,6 +1,6 @@
 //---------------------------------------------
-// File:    
-// Author:  
+// File: canvas.sv
+// Author: Steven, Reid, Sean, Winslow
 // Description: 
 //---------------------------------------------
 
