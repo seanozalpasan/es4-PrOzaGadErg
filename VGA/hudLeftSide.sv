@@ -1,7 +1,10 @@
 //---------------------------------------------
-// File:    
-// Author:  
-// Description: 
+// File: hudLeftSide.sv    
+// Author: Winslow  
+// Description: displays the onboard LED's color to show
+//              the status of the SD card and also shows
+//              the 16 save files. The current save file has
+//              a rainbow pattern.
 //---------------------------------------------
 
 // Left HUD column (screen columns 0..79): the save slots and the SD status.

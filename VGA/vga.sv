@@ -1,7 +1,10 @@
 //---------------------------------------------
-// File:    
-// Author:  
-// Description: 
+// File: vga.sv  
+// Author: Winslow 
+// Description: this produces the position and signals
+//              for a VGA monitor screen. The other modules
+//              receive the row and col to know what pixel
+//              is currently being drawn.
 //---------------------------------------------
 
 module vga (

@@ -1,7 +1,9 @@
 //---------------------------------------------
-// File:    
-// Author:  
-// Description: 
+// File: hudRightSide.sv
+// Author: Winslow 
+// Description: uses the thickness icon to display the
+//              current brush thickness on the right hand side
+//              of the HUD.
 //---------------------------------------------
 
 module hudRightSide (

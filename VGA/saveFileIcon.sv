@@ -1,7 +1,9 @@
 //---------------------------------------------
-// File:    
-// Author:  
-// Description: 
+// File: saveFileIcon.sv   
+// Author: Winslow
+// Description: the bitmap for a save file icon that
+//              is displayed on the left side of the
+//              hud. There are 16 of them.
 //---------------------------------------------
 
 // SHIFT = log2(screen pixels per bitmap pixel): 2 -> 64 px icon, 1 -> 32 px.

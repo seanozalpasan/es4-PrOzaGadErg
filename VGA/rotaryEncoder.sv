@@ -1,7 +1,12 @@
 //---------------------------------------------
-// File:    
-// Author:  
-// Description: 
+// File: rotaryEncoder.sv 
+// Author:  Reid
+// Description: defines the debounce and rotaryEncoder module.
+//              First, the rotary knobs are synchronized to the FPGA
+//              clock then the rotary encoders have to be debounced
+//              as there is a short delay when the encoder is
+//              turning. The rotaryEncoder module then decodes
+//              the direction while watching for illegal jumps.
 //---------------------------------------------
 
 // EC11 rotary encoder -> 6-bit color index for the HUD picker.
