@@ -1,7 +1,7 @@
 //---------------------------------------------
 // File: canvas.sv
 // Author: Steven, Reid, Sean, Winslow
-// Description: 
+// Description:
 //---------------------------------------------
 
 // Canvas: 480x360 screen pixels starting at screen column 80, drawn as 2x2

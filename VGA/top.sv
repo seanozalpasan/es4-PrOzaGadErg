@@ -1,32 +1,38 @@
 //---------------------------------------------
 // File:    top.sv
 // Author:  Steven Bagade, Reid Eichberg, Sean Ozalpasan, Winslow Proctor
-// Description: 
+// Description:
 //---------------------------------------------
 
 module top (
+    //inputs: clk, all rotary encoder bits and buttons
     input logic clk,
     input logic colorEncA, colorEncB, xEncA, xEncB, yEncA, yEncB, thiccEncA, thiccEncB,
     input logic [3:0] buttons,
+
+    //VGA outputs, pixel color and sync
     output logic [5:0] RGB,
     output logic HSYNC,
     output logic VSYNC,
-    // microSD adapter, SPI mode (pins in pins.pcf)
+
+    //microSD adapter, SPI mode
     output logic sdCs,     // chip select, active low
     output logic sdSck,    // SPI clock
-    output logic sdMosi,   // FPGA -> card
-    input  logic sdMiso,   // card -> FPGA (pulled up in pins.pcf)
-    // Onboard RGB LED (SD card status). Driven through SB_RGBA_DRV below.
+    output logic sdMosi,   // FPGA to card
+    input  logic sdMiso,   // card to FPGA
+
+    //Onboard RGB LED for SD card status
     output logic ledRed,
     output logic ledGreen,
     output logic ledBlue,
-    // BNO085 IMU (Shake-To-Erase), UART-RVC mode
+
+    //IMU (Shake-To-Erase), UART-RVC mode
     input  logic imuRx,    // from the sensor's SDA pin (its serial TX)
     output logic imuRstN   // to the sensor's RST pin, active low
 );
 
+    //sets up the VGA pixel clock
     logic pixclk;
-
     logic pllLocked;
     mypll pll(.clock_in(clk), .clock_out(pixclk), .locked(pllLocked));
 
@@ -38,18 +44,20 @@ module top (
     always_ff @(posedge pixclk)
         rstSync <= {rstSync[0], ~pllLocked};
     assign rst = rstSync[1];
+
+    //all necessary variables for what is happening on screen
     logic valid;
     logic [9:0] row, col, cursorXRaw, cursorYRaw, cursorX, cursorY;
     logic [2:0] thiccness, thiccnessRaw;
     logic [5:0] color;
-    logic [1:0] fileSelect;          // canvas file on screen (from slot_manager)
+    logic [1:0] fileSelect; // canvas file on screen (when no SD card)
 
-    // Left HUD: save slots + SD status (from slot_manager and the status LED)
+    //left HUD: save slots + SD status
     logic [3:0] hudSlot;
     logic [4:0] hudNum;
     logic [5:0] hudStatus;
 
-    // SD save/load <-> canvas host port (declared here: used by the canvas below)
+    //SD save/load, canvas host port
     logic       saveBusy, loadBusy;
     logic       pixReq, pixValid;          // sd_saver reads pixels
     logic [7:0] pixX, pixY;

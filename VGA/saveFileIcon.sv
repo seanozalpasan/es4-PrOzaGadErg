@@ -1,12 +1,11 @@
 //---------------------------------------------
-// File: saveFileIcon.sv   
+// File: saveFileIcon.sv
 // Author: Winslow
 // Description: the bitmap for a save file icon that
 //              is displayed on the left side of the
 //              hud. There are 16 of them.
 //---------------------------------------------
 
-// SHIFT = log2(screen pixels per bitmap pixel): 2 -> 64 px icon, 1 -> 32 px.
 module saveFileIcon #(
     parameter int SHIFT = 2
 ) (
@@ -17,8 +16,9 @@ module saveFileIcon #(
 
     logic [15:0] bitmap [0:15];
 
+    //save file icon bitmap
     initial begin
-        // Default: black
+        //default 0
         for (int i = 0; i < 16; i++)
             bitmap[i] = 16'b0;
 
@@ -41,6 +41,7 @@ module saveFileIcon #(
     end
 
     always_comb begin
+        //shifts to change the icon size
         pixel = bitmap[4'(row >> SHIFT)][4'd15 - 4'(col >> SHIFT)];
     end
 

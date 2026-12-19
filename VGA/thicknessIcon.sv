@@ -1,6 +1,6 @@
 //---------------------------------------------
 // File: thicknessIcon.sv
-// Author: Winslow 
+// Author: Winslow
 // Description: creates the thickness bar on the right hand side
 //              of the HUD and dynamically changes in response
 //              to how thick the brush is which is controlled through
@@ -17,6 +17,9 @@ module thicknessIcon (
     logic [15:0] empty [0:15];
     logic [15:0] filled [0:15];
 
+    //Bitmap of thickness meter. This was originally made because
+    //the meter was going to be a more complex shape, but we liked
+    //the simple rectangle and were too lazy to optimize it.
     initial begin
         for (int i = 0; i < 16; i++)
             empty[i] = 16'b0;
@@ -64,19 +67,20 @@ module thicknessIcon (
     logic [4:0] fill_start;
 
     always_comb begin
-        // Scale screen coordinates to bitmap coordinates
-        bitmap_row = row[7:4];  // Divide row by 16
-        bitmap_col = col[5:2];  // Divide col by 4
+        //scale screen to bitmap
+        bitmap_row = row[7:4];  //divide row by 16
+        bitmap_col = col[5:2];  //divide col by 4
 
-        // Calculate where the fill begins
+        //calculate where the fill begins
         fill_start = 16 - ((thickness * 2) + 2);
 
-        // Fill from the bottom upward
+        //draw pixel
         if (bitmap_row >= fill_start)
             pixel[1] = filled[bitmap_row][15 - bitmap_col];
         else
             pixel[1] = empty[bitmap_row][15 - bitmap_col];
 
+        //check for borders for coloring inside
         pixel[0] = (bitmap_row != 4'd0) && (bitmap_row != 4'd15);
     end
 

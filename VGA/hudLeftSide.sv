@@ -1,6 +1,6 @@
 //---------------------------------------------
-// File: hudLeftSide.sv    
-// Author: Winslow  
+// File: hudLeftSide.sv
+// Author: Sean and Claude, Winslow
 // Description: displays the onboard LED's color to show
 //              the status of the SD card and also shows
 //              the 16 save files. The current save file has
