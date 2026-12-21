@@ -1,26 +1,29 @@
 //---------------------------------------------
-// File:    
-// Author:  
-// Description: 
+// File:
+// Author:
+// Description:
 //---------------------------------------------
 
 module pattern_gen (
-    input logic clk,
-    input logic rst,      // active high: clears all 3 canvas files to white
-    input logic valid,
+    input logic clk, //pixel clock
+    input logic rst, //1 = clears all 3 canvas files to white in SRAM
+    input logic valid, //1 = we are on the actual VGA screen not on the porches or blanking
+
+    //everything about the current screen state and brush settings
     input logic [9:0] row, col, cursorX, cursorY,
     input logic [5:0] color,
     input logic [2:0] thiccness,
     input logic [1:0] file,
-    input logic penDown,         // 0 = the brush doesn't paint (SD load running)
-    input logic editMode,        // 1 = show the blinking cursor marker (pen is up)
-    // left HUD (hudLeftSide.sv): highlighted slot, icons shown, status color
+    input logic penDown, // 0 = the brush doesn't paint (SD load running)
+    input logic editMode, // 1 = show the blinking cursor marker (pen is up)
+
+    //left HUD (hudLeftSide.sv): highlighted slot, icons shown, status color
     input logic [3:0] hudSlot,
     input logic [4:0] hudNum,
     input logic [5:0] hudStatus,
     output logic [5:0] rgb,
 
-    // canvas host port (SD card save/load), passed straight to canvas.sv
+    //canvas host port (SD card save/load), passed straight to canvas.sv
     input  logic       hostReq,
     input  logic       hostWe,
     input  logic [1:0] hostFile,
@@ -36,12 +39,18 @@ module pattern_gen (
     logic [5:0] rgbl; //left color
     logic [5:0] rgbr; // right color
 
+    //what region we are in
     logic [1:0] regionh;
     logic [1:0] regionv;
 
+    //each of the 4 sections of the screen; 1. the left side: save file icons
     hudLeftSide lbar(.rowl(row), .coll(col), .rgbl(rgbl), .selected(hudSlot),
                      .numShown(hudNum), .status(hudStatus));
+
+    //2. right side: brush thickness meter
     hudRightSide rbar(.rowr(row), .colr(col), .rgbr(rgbr), .fillcol(color), .thiccness(thiccness));
+
+    //3. the actual drawing canvas
     // The canvas gets the raw screen row/col: it is pipelined internally and
     // works ahead of the beam itself, so rgbc is already lined up with (row, col).
     canvas canva(.clk(clk), .rst(rst), .file(file), .row(row), .col(col), .rgbc(rgbc),
@@ -49,8 +58,8 @@ module pattern_gen (
                 .penDown(penDown), .hostReq(hostReq), .hostWe(hostWe), .hostFile(hostFile), .hostX(hostX),
                 .hostY(hostY), .hostWdata(hostWdata), .hostAck(hostAck), .hostRdata(hostRdata));
 
-
-    // The HUD gets raw screen coordinates; its position (canvas left edge 80,
+    //4. The color choosing HUD
+    //The HUD gets raw screen coordinates; its position (canvas left edge 80,
     // HUD top row 360, plus the picker's own 44/14 inset) goes in as
     // parameters. Then its comparisons are against constants and nothing has
     // to subtract an offset first, which keeps the path short enough for 25 MHz.
@@ -103,7 +112,7 @@ module pattern_gen (
         end
     end
 
-    logic [5:0] rgbcQ, rgbhQ, rgblQ, rgbrQ;   // the colors, one clock later
+    logic [5:0] rgbcQ, rgbhQ, rgblQ, rgbrQ; // the colors, one clock later
     logic [1:0] regionhQ, regionvQ;
     logic       validQ;
     always_ff @(posedge clk) begin
@@ -116,7 +125,7 @@ module pattern_gen (
         validQ   <= valid;
     end
 
-    // Final mux, on registered inputs only (short path to top.sv's RGB register).
+    //Final mux, on registered inputs only (short path to top.sv's RGB register).
     always_comb begin
         if (!validQ)
             rgb = 6'd0;          // offscreen (blanking must be black)

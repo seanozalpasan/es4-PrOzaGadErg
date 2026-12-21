@@ -35,7 +35,7 @@ module hud #(
     input  logic [9:0] rowh,
     input  logic [9:0] colh,
     input  logic [5:0] color,   // currently selected color
-    output logic [5:0] rgbh
+    output logic [5:0] rgbhSean
 );
 
     // In-cell offsets fit in 5 bits (requires CELL <= 32). Keeping them narrow

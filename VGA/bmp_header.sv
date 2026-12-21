@@ -1,5 +1,5 @@
 //---------------------------------------------
-// File: bmp_header.sv    
+// File: bmp_header.sv
 // Author: Sean and Claude
 // Description: This serves as a lookup table that saves the data
 //              associated with each of the save files. It saves the

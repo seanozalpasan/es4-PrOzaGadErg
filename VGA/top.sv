@@ -36,9 +36,10 @@ module top (
     logic pllLocked;
     mypll pll(.clock_in(clk), .clock_out(pixclk), .locked(pllLocked));
 
-    // Reset while the PLL is not locked: until then pixclk may be irregular.
-    // LOCK is not synchronous to pixclk, so it goes through 2 flip-flops.
-    // The flip-flops start at 1, so rst is high right after configuration.
+    //Resets SRAM so canvas is white and not a rainbow mess
+    //Reset while the PLL is not locked: until then pixclk may be irregular.
+    //pllLocked is not synchronous to pixclk, so it goes through 2 flip-flops.
+    //The flip-flops start at 1, so rst is high at the beginning.
     logic [1:0] rstSync = 2'b11;
     logic rst;
     always_ff @(posedge pixclk)
