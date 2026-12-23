@@ -1,11 +1,13 @@
-//---------------------------------------------
-// File: cap.sv   
-// Author: Reid and Sean
-// Description: this takes the count from the rotary encoder
+/*
+---------------------------------------------
+File: cap.sv   
+Author: Reid and Sean
+Description: this takes the count from the rotary encoder
                 and converts it to a clockwise rotation or a
                 counterclockwise rotation. Logic used by brush
                 thickness in top.sv
-//---------------------------------------------
+---------------------------------------------
+*/
 
 module cap #(
     parameter int INIT = 0               // starting position (e.g. canvas center)
