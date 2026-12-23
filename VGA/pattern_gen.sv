@@ -21,6 +21,8 @@ module pattern_gen (
     input logic [3:0] hudSlot,
     input logic [4:0] hudNum,
     input logic [5:0] hudStatus,
+
+    //color result to output to screen
     output logic [5:0] rgb,
 
     //canvas host port (SD card save/load), passed straight to canvas.sv
