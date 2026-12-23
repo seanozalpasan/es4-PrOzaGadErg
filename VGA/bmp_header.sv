@@ -1,3 +1,4 @@
+/*
 //---------------------------------------------
 // File: bmp_header.sv
 // Author: Sean and Claude
@@ -8,6 +9,7 @@
 //              for the color palette. This is used by sd_saver
 //              and sd_loader.
 //---------------------------------------------
+*/
 
 // The constant header of our save files: an 8-bit indexed BMP, WIDTH x HEIGHT,
 // with a 64-color palette. Same bytes as tools/sd_prepare.py writes.

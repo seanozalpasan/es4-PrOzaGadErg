@@ -1,3 +1,4 @@
+/*
 //---------------------------------------------
 // File: hud.sv
 // Author: Winslow
@@ -5,6 +6,7 @@
 //              64 selectable colors. Draws a white frame
 //              around each color.
 //---------------------------------------------
+*/
 
 // HUD color picker: 4 groups of 4x4 color boxes = all 64 colors (RRGGBB).
 //

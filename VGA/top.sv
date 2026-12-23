@@ -1,8 +1,10 @@
+/*
 //---------------------------------------------
 // File:    top.sv
 // Author:  Steven Bagade, Reid Eichberg, Sean Ozalpasan, Winslow Proctor
 // Description:
 //---------------------------------------------
+*/
 
 module top (
     //inputs: clk, all rotary encoder bits and buttons

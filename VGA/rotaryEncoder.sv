@@ -1,3 +1,4 @@
+/*
 //---------------------------------------------
 // File: rotaryEncoder.sv 
 // Author:  Reid
@@ -8,6 +9,7 @@
 //              turning. The rotaryEncoder module then decodes
 //              the direction while watching for illegal jumps.
 //---------------------------------------------
+*/
 
 // EC11 rotary encoder -> 6-bit color index for the HUD picker.
 //

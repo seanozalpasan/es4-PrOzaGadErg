@@ -1,8 +1,10 @@
+/*
 //---------------------------------------------
 // File:
 // Author:
 // Description:
 //---------------------------------------------
+*/
 
 module pattern_gen (
     input logic clk, //pixel clock

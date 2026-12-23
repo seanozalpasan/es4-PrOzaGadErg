@@ -1,8 +1,10 @@
+/*
 //---------------------------------------------
 // File:    
 // Author:  
 // Description: 
 //---------------------------------------------
+*/
 
 // Shake-To-Erase: garbles the canvas on screen a little more with every
 // step, until it is white. Works through the canvas host port, like

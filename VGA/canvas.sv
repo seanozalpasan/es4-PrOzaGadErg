@@ -1,8 +1,10 @@
+/*
 //---------------------------------------------
 // File: canvas.sv
 // Author: Steven, Reid, Sean, Winslow
 // Description:
 //---------------------------------------------
+*/
 
 // Canvas: 480x360 screen pixels starting at screen column 80, drawn as 2x2
 // blocks -> a 240x180 grid. Three save files are kept in SPRAM; the active

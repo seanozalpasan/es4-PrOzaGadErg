@@ -1,3 +1,4 @@
+/*
 //---------------------------------------------
 // File: hudRightSide.sv
 // Author: Winslow
@@ -5,6 +6,7 @@
 //              current brush thickness on the right hand side
 //              of the HUD.
 //---------------------------------------------
+*/
 
 module hudRightSide (
     input logic [9:0] rowr,

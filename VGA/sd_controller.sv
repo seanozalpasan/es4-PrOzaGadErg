@@ -1,8 +1,10 @@
+/*
 //---------------------------------------------
 // File:    
 // Author:  
 // Description: 
 //---------------------------------------------
+*/
 
 // SD card controller, SPI mode.
 //   Step 2: power-up + initialization.

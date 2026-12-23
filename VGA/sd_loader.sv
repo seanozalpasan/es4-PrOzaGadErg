@@ -1,8 +1,10 @@
+/*
 //---------------------------------------------
 // File:    
 // Author:  
 // Description: 
 //---------------------------------------------
+*/
 
 // Loads one drawing from its DRAWxx.BMP file into a canvas file.
 // The reverse of sd_saver.sv: the file is SECTORS consecutive sectors from

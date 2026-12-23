@@ -1,3 +1,4 @@
+/*
 //---------------------------------------------
 // File: buttonPress.sv
 // Author: Steven and Reid
@@ -5,6 +6,7 @@
 //              button is pressed. The button is debounced in
 //              rotaryEncoder.sv.
 //---------------------------------------------
+*/
 
 // One push button -> a single 1-clock `pressed` pulse per press.
 //

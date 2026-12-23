@@ -1,4 +1,4 @@
-//---------------------------------------------
+/*---------------------------------------------
 // File: vga.sv
 // Author: Winslow
 // Description: this produces the position and signals
@@ -6,7 +6,7 @@
 //              receive the row and col to know what pixel
 //              is currently being drawn.
 //---------------------------------------------
-
+*/
 module vga (
     input logic pixclk,
     output logic valid,

@@ -1,3 +1,4 @@
+/*
 //---------------------------------------------
 // File: cursorBlink.sv
 // Author: Steven
@@ -6,6 +7,7 @@
 //              tell pattern_gen if edit mod is on and it blinks
 //              between black and white.
 //---------------------------------------------
+*/
 
 // Blinking cursor marker for edit mode. DISPLAY ONLY: it never touches the
 // canvas memory, it just tells pattern_gen "this screen pixel is part of the

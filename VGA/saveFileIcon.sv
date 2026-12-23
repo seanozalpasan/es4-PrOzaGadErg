@@ -1,3 +1,4 @@
+/*
 //---------------------------------------------
 // File: saveFileIcon.sv
 // Author: Winslow
@@ -5,6 +6,7 @@
 //              is displayed on the left side of the
 //              hud. There are 16 of them.
 //---------------------------------------------
+*/
 
 module saveFileIcon #(
     parameter int SHIFT = 2

@@ -1,8 +1,10 @@
+/*
 //---------------------------------------------
 // File:    
 // Author:  
 // Description: 
 //---------------------------------------------
+*/
 
 // Writes one drawing to its DRAWxx.BMP file on the SD card.
 //

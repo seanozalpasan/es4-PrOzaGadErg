@@ -1,4 +1,4 @@
-//---------------------------------------------
+/*---------------------------------------------
 // File: wrap.sv
 // Author: Sean and Reid
 // Description: similar logic to the cap.sv module. However, this
@@ -8,6 +8,7 @@
 //              and a counterclockwise rotation results in subtracting
 //              1 from the position.
 //---------------------------------------------
+*/
 
 // Cursor position for one axis, kept inside 0..lim-1 with wrap-around.
 //
