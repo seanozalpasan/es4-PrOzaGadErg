@@ -1,49 +1,33 @@
 /*
 //---------------------------------------------
 // File: hud.sv
-// Author: Winslow
+// Author: Winslow, Sean and Claude
 // Description: handles the logic for the display of the
 //              64 selectable colors. Draws a white frame
 //              around each color.
 //---------------------------------------------
 */
 
-// HUD color picker: 4 groups of 4x4 color boxes = all 64 colors (RRGGBB).
-//
-// Layout (rowh/colh are raw screen coordinates):
-//   - The picker's top-left corner is at screen (HUD_X0, HUD_Y0).
-//   - Each group is a 4x4 grid of CELL x CELL cells; groups are GROUP_PITCH apart.
-//   - Inside each cell, the color box is (CELL - 2*MARGIN) square, with a
-//     MARGIN on every side. The selected color gets a 1-px white frame on the
-//     cell's outer edge, so the frame wraps around the box without covering it.
-//
-// Why no /, % or *: the original version computed the box with "% 24", "/ 24"
-// and "grid_num * 100". On the iCE40 those turn into long carry chains, and the
-// path from the pixel counters to the RGB pins took ~83 ns, more than two
-// pixel periods (39.7 ns). The pins were still settling when the monitor
-// sampled them, which drew the dark vertical lines through the boxes. Comparing
-// against constants is only a few LUT levels deep.
-//
 // Color index = {group, box_row, box_col}: group picks the 16-color block and
 // row/col pick the color inside it, so the index is a plain concatenation.
 module hud #(
-    parameter int HUD_X0      = 124,  // left edge of the picker (screen column)
-    parameter int HUD_Y0      = 374,  // top edge of the picker (screen row)
-    parameter int CELL        = 24,   // cell pitch (box + margins)
+    parameter int HUD_X0      = 124,  // left edge of the picker
+    parameter int HUD_Y0      = 374,  // top edge of the picker
+    parameter int CELL        = 24,   // cell size
     parameter int MARGIN      = 2,    // gap between the frame and the box
     parameter int GROUP_PITCH = 100   // distance from one group to the next
 ) (
     input  logic       clk,
     input  logic [9:0] rowh,
     input  logic [9:0] colh,
-    input  logic [5:0] color,   // currently selected color
+    input  logic [5:0] color, // currently selected color
     output logic [5:0] rgbh
 );
 
     // In-cell offsets fit in 5 bits (requires CELL <= 32). Keeping them narrow
     // lets the box/frame checks use plain LUTs instead of 10-bit carry chains.
-    localparam logic [4:0] LAST   = 5'(CELL - 1);        // frame position on the far edge
-    localparam logic [4:0] BOX_LO = 5'(MARGIN);          // first box pixel in a cell
+    localparam logic [4:0] LAST   = 5'(CELL - 1); // frame position on the far edge
+    localparam logic [4:0] BOX_LO = 5'(MARGIN); // first box pixel in a cell
     localparam logic [4:0] BOX_HI = 5'(CELL - MARGIN);   // one past the last box pixel
 
     // Screen column where cell k of group g starts (k = 4 is the group's right
@@ -142,9 +126,9 @@ module hud #(
         rgbh = 6'b000000;   // black between boxes and outside the picker
         if (in_xQ && in_yQ) begin
             if (in_box)
-                rgbh = index;                       // the color box itself, full size
+                rgbh = index; // the color box itself, full size
             else if (on_frame && index == color)
-                rgbh = 6'b111111;                   // white frame around the selected box
+                rgbh = 6'b111111; // white frame around the selected box
         end
     end
 
