@@ -1,31 +1,25 @@
 /*
 //---------------------------------------------
-// File:    
-// Author:  
-// Description: 
+// File:    sd_saver.sv
+// Author:  Sean and Claude
+// Description: saves the drawing on the canvas to its
+                BMP file on the SD card. Writes the BMP header first,
+                then reads each pixel from the canvas memory
+                and writes it to the file.
 //---------------------------------------------
 */
 
-// Writes one drawing to its DRAWxx.BMP file on the SD card.
+// File layout (consecutive sectors starting at fileLba):
+//   0 .. 309        BMP header (bmp_header.sv)
+//   310 .. 43509    pixels, bottom row first, each row left to right, one byte
+//                   per pixel: 00RRGGBB
+//   43510 .. 43519  zero padding to fill the last sector
 //
-// The file is SECTORS consecutive sectors starting at fileLba (the files are
-// contiguous, see fat32_locator.sv). Its bytes, in order:
-//   0 .. 309       the constant BMP header (bmp_header.sv)
-//   310 .. 43509   pixels, 1 byte each = the displayed 6-bit color (00RRGGBB).
-//                  BMP rows go BOTTOM-UP: first row y = HEIGHT-1, last y = 0;
-//                  each row x = 0 .. WIDTH-1.
-//   43510 .. 43519 zero padding to fill the last sector (past the end of the
-//                  file, but still inside the file's own cluster)
+// Each pixel is requested with a pixReq pulse (at pixX, pixY) and answered with
+// pixValid + pixColor after any delay.
 //
-// Pixels come from a request/response port so the source may take any time:
-//   pixReq (1 clk) with pixX/pixY  ->  pixValid (1 clk) with pixColor.
-// In step 5 a test pattern answers; in step 6 the canvas memory will.
-//
-// Each sector is one sd_controller block write (CMD24): wrStart, then one
-// byte per wrReq, then wrDone. A save takes ~85 x (0.5 ms transfer + the
-// card's busy time), typically 0.1 - 0.5 s.
-// If the card fails on the way (sdErr != 0), the save stops and `failed`
-// pulses; the file then holds part new, part old data until the next save.
+// A full save typically takes 0.1 - 0.5 s. A card error stops it and pulses
+// `failed`; the file then holds part new, part old data until the next save.
 
 module sd_saver #(
     parameter int WIDTH  = 240,

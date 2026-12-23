@@ -1,65 +1,33 @@
 /*
 //---------------------------------------------
-// File:    
-// Author:  
-// Description: 
+// File:    fat32_locator.sv
+// Author:  Sean and Claude
+// Description: finds the 16 drawing files (DRAW01.BMP - DRAW16.BMP) on 
+                FAT32 formatted SD card and stores the address of each file's 
+                first sector in a table. Only reads from the card,
+                and reports an error if a file is missing
+                or has the wrong size.
 //---------------------------------------------
 */
 
-// Finds the save files on the SD card's FAT32 filesystem, read-only.
-//   Step 3: MBR + FAT32 boot sector -> filesystem geometry.
-//   Step 4: scan the root directory for DRAW01.BMP .. DRAW16.BMP and store
-//           the first sector (LBA) of each one in a 16-entry table.
-// The FPGA never changes the FAT or the directory; later it only overwrites
-// the files' contents, so the laptop sees the new pictures.
+// Steps:
+//   1. Sector 0 (MBR): get the start sector of partition 1.
+//   2. Boot sector: get the filesystem geometry (cluster size, FAT size, root).
+//   3. dataStart = partStart + reserved + numFATs * fatSize, so cluster c
+//      starts at sector dataStart + (c - 2) * secPerClus.
+//   4. Root directory (first cluster only): match each 32-byte entry's name and
+//      size, and store the file's first sector in the table.
+// tools/sd_prepare.py makes each file contiguous, so sector k of a file is at
+// its first sector + k.
 //
-// No sector buffer is needed: sd_controller streams each block one byte at a
-// time, and the fields we need are picked out by their byte offset on the fly.
-//
-// 1. Sector 0 = MBR (Master Boot Record):
-//      0x1C2      partition 1 type: 0x0B or 0x0C = FAT32 (macOS "MS-DOS (FAT)")
-//      0x1C6..9   partition 1 start sector (little-endian, 32 bit)
-//      510, 511   signature 0x55 0xAA
-// 2. Partition start sector = FAT32 boot sector (BPB):
-//      0x0B..C    bytes per sector, must be 512
-//      0x0D       sectors per cluster (power of 2)
-//      0x0E..F    reserved sectors (the FATs start after these)
-//      0x10       number of FATs (1 or 2)
-//      0x16..17   16-bit FAT size, 0 on FAT32 (non-zero means FAT12/16)
-//      0x24..27   FAT size in sectors (32 bit)
-//      0x2C..2F   root directory's first cluster
-//      510, 511   signature 0x55 0xAA
-// 3. dataStart = partStart + reserved + numFATs * fatSize: the sector of
-//    cluster 2, so cluster c starts at  dataStart + (c - 2) * secPerClus.
-// 4. Root directory (its first cluster only: secPerClus sectors, 16 entries
-//    of 32 bytes per sector; enough for a freshly prepared card):
-//      byte 0      0x00 = end of directory (stop), 0xE5 = deleted entry
-//      bytes 0..10 8.3 name, space padded: "DRAW01  BMP"
-//      byte 11     attributes: 0x08 volume label / 0x0F long-name part /
-//                  0x10 directory -> never a match
-//      20..21      first cluster, high 16 bits
-//      26..27      first cluster, low 16 bits
-//      28..31      file size in bytes, must be FILE_BYTES
-//    Long names, macOS "._" files and folders simply don't match the 8.3 name.
-//    tools/sd_prepare.py writes the 16 files in order onto a freshly
-//    formatted card, so each file is contiguous: sector k of a file is at
-//    its start LBA + k.
-//
-// Errors (fsErr, shown as LED blink counts after sd_controller's 1-5):
-//   6 = MBR wrong: no 0x55AA, or partition 1 is not FAT32 (e.g. exFAT / GPT)
-//   7 = boot sector wrong: no 0x55AA, not 512 bytes/sector, not FAT32, bad values
+// Errors (fsErr, shown as LED blink counts), retried every RETRY_US:
+//   6 = bad MBR, or partition 1 is not FAT32 (e.g. exFAT / GPT)
+//   7 = bad or unsupported boot sector
 //   8 = not all 16 DRAWxx.BMP files found (card not prepared)
 //   9 = a DRAWxx.BMP file has the wrong size (or no clusters)
-// A filesystem error is retried every RETRY_US (in case the card was swapped).
 //
-// Size (the iCE40 is nearly full): fields that are only compared with fixed
-// values (signature, partition type, bytes/sector, FAT16 size, FAT count,
-// file size) are checked byte by byte as they arrive, into one "still ok"
-// flag, instead of being stored and compared whole. The sums share ONE 32-bit
-// adder, the two "(cluster - 2) * secPerClus" share one subtractor and a
-// one-bit-per-clock shifter, and the directory read address just counts up.
-// If the card itself fails (sdErr != 0), it waits for the card to be ready
-// again and starts over.
+// To save space on the iCE40, bytes are checked as they stream in (no sector
+// buffer), and the calculations share one adder, one subtractor and a shifter.
 
 module fat32_locator #(
     parameter int CLK_HZ     = 25_175_000,
@@ -130,10 +98,7 @@ module fat32_locator #(
     logic [4:0]  entryByte;   // offset within the current 32-byte directory entry
     assign entryByte = offset[4:0];
 
-    // Fixed-value checks of the MBR / boot sector, done byte by byte as the
-    // bytes arrive (set at each sector request, cleared by any wrong byte):
-    //   MBR : type 0x0B/0x0C, signature 0x55AA
-    //   boot: 512 bytes/sector, 16-bit FAT size 0, 1 or 2 FATs, signature
+    // MBR / boot sector checks: set at each sector request, cleared by any wrong byte.
     logic        fieldsOk;
     // MBR: the partition start goes straight into dataStart (the sum starts there).
     // Boot-sector fields that are really used:
@@ -165,9 +130,8 @@ module fat32_locator #(
 
     logic [TIMER_WIDTH-1:0] timer;
 
-    // Little-endian multi-byte fields: each new byte goes in at the top and
-    // shifts the earlier (lower) bytes down, so after the last byte the value
-    // is in place. `kept` is the field without its lowest byte (that byte drops out).
+    // Little-endian fields: each new byte goes in at the top and shifts the
+    // earlier bytes down. `kept` is the field without its lowest byte.
     function automatic logic [31:0] le32(input logic [23:0] kept, input logic [7:0] b);
         le32 = {b, kept};
     endfunction
@@ -191,10 +155,7 @@ module fat32_locator #(
     end
 
     // ---------------- shared arithmetic ----------------
-    // One 32-bit adder for every sum; the state picks what gets added:
-    //   S_CALC_FAT    dataStart (= partition start) + reserved
-    //   S_CALC_DATA*  dataStart + fatSize
-    //   otherwise     dataStart + clusOffset (root directory, file table)
+    // One 32-bit adder for every sum: dataStart + (reserved, fatSize or clusOffset).
     logic [31:0] addB, addSum;
     always_comb begin
         case (state)
@@ -363,9 +324,8 @@ module fat32_locator #(
                     sizeBad <= 1'b1;
                 end
             end
-            // Shifting done: the table write happens now (block above).
-            // (Entries are 32 bytes = hundreds of clocks apart, far more than
-            // the <= 8 clocks a hit takes, so hits never overlap.)
+            // Shifting done: the table write happens now (block above). Hits never
+            // overlap: entries arrive much slower than the <= 8 clocks a hit takes.
             if (tableWe) begin
                 hitPending         <= 1'b0;
                 foundMask[hitSlot] <= 1'b1;

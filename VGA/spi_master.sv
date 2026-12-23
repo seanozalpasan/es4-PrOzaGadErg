@@ -1,39 +1,27 @@
 /*
 //---------------------------------------------
-// File:    
-// Author:  
-// Description: 
+// File:    spi_master.sv
+// Author:  Sean and Claude
+// Description: sends and receives one byte at a time over SPI, which is how the FPGA talks to the SD card.
+                Generates the SPI clock (SCK), and sends a byte on MOSI while reading one from MISO.
 //---------------------------------------------
 */
 
-// SPI master, mode 0 (CPOL 0, CPHA 0), MSB first, one byte per `start`.
-// Used to talk to the microSD card. SPI is full duplex: every byte sent
-// clocks one byte back in, so "read a byte" means "send 0xFF and look at rxByte".
-//
-// Mode 0 timing (what the SD card expects):
+// SPI mode 0, MSB first, one byte per `start`. To only read a byte, send 0xFF
+// and look at rxByte.
 //   - SCK idles low.
-//   - MOSI must be valid before each SCK rising edge; the card samples it there.
-//   - The card changes MISO just after each SCK falling edge.
+//   - The card samples MOSI on the rising edge of SCK.
+//   - The card changes MISO just after the falling edge of SCK.
 //
-// SCK speed is an INPUT (`halfPeriod`), not a parameter, because SD cards must
-// be initialized at <= 400 kHz and can then be switched to a fast clock.
-//   SCK frequency = CLK_HZ / (2 * halfPeriod)
-//   at 25.175 MHz: halfPeriod 32 -> 393 kHz (init),  halfPeriod 2 -> 6.3 MHz.
+// SCK frequency = CLK_HZ / (2 * halfPeriod). It is an input because the card must
+// be initialized at <= 400 kHz before switching to a faster clock.
+//   At 25.175 MHz: halfPeriod 32 -> 393 kHz (init), 2 -> 6.3 MHz (fast).
 //
-// Why MISO is sampled at the END of the high half (just before SCK falls),
-// not at the rising edge:
-//   MISO comes from outside, unrelated to our clock edges, so it goes through
-//   a 2-FF synchronizer, which makes the value we see 2 clocks old. The card
-//   changed MISO right after the PREVIOUS falling edge, so sampling just
-//   before the next falling edge gives the card the most time to settle.
-//   With the 2-clock synchronizer delay, the value we sample left the pin
-//   (2 * halfPeriod - 2) clocks after the falling edge. With halfPeriod >= 2
-//   that is at least 2 clocks (about 80 ns), plenty for the card and the
-//   adapter's buffer. So: halfPeriod must be >= 2. halfPeriod 1 (12.6 MHz)
-//   would sample on the very edge where MISO changes.
+// MISO is sampled just before SCK falls, to give the card the most time to settle.
+// halfPeriod must be >= 2, because the synchronizer makes MISO 2 clocks old: with
+// 1, it would be sampled right as it changes.
 //
-// CS is NOT handled here: the SD controller drives CS itself, because the
-// SD protocol keeps CS low across many bytes (a whole command or data block).
+// CS is driven by sd_controller, since it stays low across many bytes.
 
 module spi_master #(
     parameter int DIV_WIDTH = 6             // width of halfPeriod (max 63)

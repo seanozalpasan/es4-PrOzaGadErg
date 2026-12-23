@@ -1,66 +1,40 @@
 /*
 //---------------------------------------------
-// File:    
-// Author:  
-// Description: 
+// File:    sd_controller.sv
+// Author:  Sean and Claude
+// Description: controls the SD card over SPI. Initializes card after 
+                power-up, then reads or writes one
+                512-byte block at a time for the other SD
+                modules. If something fails, it reports an
+                error code and tries again.
 //---------------------------------------------
 */
 
-// SD card controller, SPI mode.
-//   Step 2: power-up + initialization.
-//   Step 3: single-block read (CMD17), streamed out one byte at a time.
-//   Step 5: single-block write (CMD24), bytes fetched one at a time.
-//
-// Init sequence (SD Physical Layer spec, SPI mode), all at <= 400 kHz:
-//   1. Wait >= 1 ms after power-up, then send >= 74 clocks with CS HIGH
-//      (10 bytes of 0xFF = 80 clocks). This wakes the card's SPI logic.
-//   2. CMD0  GO_IDLE_STATE        -> R1 must be 0x01 (idle). This is what puts
-//      the card in SPI mode (CS is low while it is sent).
-//   3. CMD8  SEND_IF_COND 0x1AA   -> R1 0x01 + 4 bytes; the last 12 bits must
-//      echo 0x1AA. Old v1 cards answer "illegal command": not supported.
-//   4. CMD55 + ACMD41 (HCS bit)   -> repeat until R1 = 0x00 (card finished
-//      its internal power-up). Gives up after ACMD41_TIMEOUT_US.
-//   5. CMD58 READ_OCR             -> R1 0x00 + 4 OCR bytes. Bit 31 = power-up
-//      done, bit 30 (CCS) = 1 means SDHC/SDXC (block addressing). Our 32 GB card
-//      must be SDHC; byte-addressed (SDSC) cards are rejected.
+// Init sequence (SCK at most 400 kHz):
+//   1. Wait after power-up, then send 80 clocks with CS high to wake the card.
+//   2. CMD0:           reset the card into SPI mode.
+//   3. CMD8:           check the voltage range (old v1 cards are not supported).
+//   4. CMD55 + ACMD41: repeat until the card finishes its internal power-up.
+//   5. CMD58:          check that it is an SDHC/SDXC card (addressed by sector).
 //   Then SCK switches to the fast speed and `ready` goes high.
 //
-// Block read (only accepted while `ready`):
-//   pulse rdStart with rdLba -> CMD17 (argument = sector number, since SDHC
-//   uses block addressing) -> R1 0x00 -> poll until the data token 0xFE
-//   -> 512 data bytes -> 2 CRC bytes (ignored).
-//   Each data byte comes out on rdData with a 1-clock rdValid pulse, in order
-//   (byte 0 first). There is no back-pressure: the receiver must take each
-//   byte when rdValid is high (one byte every ~35 clocks at the fast speed).
-//   rdDone pulses once the whole block arrived. `ready` is low meanwhile.
+// Read (CMD17): pulse rdStart with rdLba. Each byte comes out on rdData with a
+//   rdValid pulse and must be taken right away. rdDone pulses at the end.
+// Write (CMD24): pulse wrStart with wrLba. Each wrReq pulse asks for the next
+//   byte, answered with wrData + wrValid after any delay. wrDone pulses once
+//   the card has stored the block.
+// Both only start while `ready`; a read wins if both are requested.
 //
-// Block write (only accepted while `ready`; a read request wins if both come):
-//   pulse wrStart with wrLba -> CMD24 -> R1 0x00 -> one 0xFF gap -> token 0xFE
-//   -> 512 data bytes -> 2 CRC bytes (0xFF; not checked in SPI mode)
-//   -> data response xxx0_0101 = accepted -> card busy (MISO reads 0x00)
-//   until it has written the block to flash -> done.
-//   Bytes are fetched with a handshake, so the source may take any time:
-//   the controller pulses wrReq ("next byte please"); the source answers with
-//   wrValid (1 clk) + wrData. Exactly 512 requests per block, in order.
-//   wrDone pulses once the card has stored the block.
-//
-// Every command is: CS low, 6 bytes out, poll with 0xFF until a byte with
-// MSB 0 comes back (R1, at most R1_POLL_MAX bytes), read any extra response
-// bytes (and, for CMD17, the data block), then CS high and one more 0xFF
-// byte (the card needs clocks after CS goes high to release MISO).
-//
-// On any failure, errCode says which stage failed (also the LED blink count):
-//   1 = CMD0: no answer (no card, wiring, power)
-//   2 = CMD8: bad answer (old v1 card, or a garbled reply)
-//   3 = CMD55/ACMD41: bad answer or the card never finished power-up
-//   4 = CMD58: bad answer, or not an SDHC card
-//   5 = block read failed (CMD17 rejected, error token, or no data in time;
-//       this is also what pulling the card out looks like)
+// Errors (errCode, also the LED blink count):
+//   1  = CMD0: no answer (no card, wiring, power)
+//   2  = CMD8: bad answer (old v1 card, or a garbled reply)
+//   3  = CMD55/ACMD41: bad answer, or the card never finished power-up
+//   4  = CMD58: bad answer, or not an SDHC card
+//   5  = block read failed (also what pulling the card out looks like)
+//   10 = block write failed
 //   (6-9 are used by fat32_locator for filesystem problems.)
-//  10 = block write failed (CMD24 rejected, data rejected, or busy too long)
-// After an error it waits RETRY_US and starts over from power-up, so
-// plugging a card in later recovers without a reset. errCode stays set until
-// an init succeeds.
+// After an error it waits RETRY_US and starts over from power-up, so plugging a
+// card in later works without a reset. errCode stays set until an init succeeds.
 
 module sd_controller #(
     parameter int CLK_HZ            = 25_175_000,

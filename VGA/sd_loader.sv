@@ -1,34 +1,28 @@
 /*
 //---------------------------------------------
-// File:    
-// Author:  
-// Description: 
+// File:    sd_loader.sv
+// Author:  Sean and Claude
+// Description: loads a saved drawing from the SD card onto the
+                canvas. Reads the drawing's BMP file, checks that its
+                header is correct, and then writes
+                each pixel to the canvas memory.
 //---------------------------------------------
 */
 
-// Loads one drawing from its DRAWxx.BMP file into a canvas file.
-// The reverse of sd_saver.sv: the file is SECTORS consecutive sectors from
-// fileLba (contiguous, see fat32_locator.sv), read with sd_controller block
-// reads (CMD17), and each pixel byte becomes one canvas host-port write.
-//
 // File layout (same as sd_saver.sv):
-//   0 .. 309       BMP header: must match bmp_header.sv EXACTLY. If any byte
-//                  differs (e.g. the file was edited on the laptop), no pixel is
-//                  written: the canvas keeps what it had and `badFile` pulses.
-//                  The header arrives before the first pixel, so this check
-//                  is complete before anything is written.
-//   310 .. 43509   pixels, bottom row first, each row left to right;
-//                  the byte is the displayed color 00RRGGBB (top bits ignored)
+//   0 .. 309       BMP header, must match bmp_header.sv exactly. If not (e.g. the
+//                  file was edited on a laptop), nothing is written to the canvas
+//                  and `badFile` pulses.
+//   310 .. 43509   pixels, bottom row first, each row left to right, one byte per
+//                  pixel: 00RRGGBB (top bits ignored)
 //   the rest       padding (ignored)
 //
-// Timing: block reads have no back-pressure: a byte arrives every ~35 clocks
-// at the fast SPI speed. A canvas write takes at most ~8 clocks (one 4-clock
-// memory slot plus the address pipeline), so each write finishes long before
-// the next byte. If a byte ever arrived while a write was still pending, that
-// would be a design error: the load stops and `failed` pulses (never silent).
+// Overrun: the card can't be paused during a read, but a canvas write (~8 clocks)
+// finishes well before the next byte (~35 clocks). If one ever didn't, the load
+// stops and `failed` pulses.
 //
-// If the card fails (sdErr != 0) the load stops and `failed` pulses; the
-// canvas then holds part of the new drawing.
+// A card error also stops the load and pulses `failed`; the canvas may then hold
+// only part of the new drawing.
 
 module sd_loader #(
     parameter int WIDTH  = 240,

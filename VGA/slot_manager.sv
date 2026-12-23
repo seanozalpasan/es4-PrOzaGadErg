@@ -1,36 +1,32 @@
 /*
 //---------------------------------------------
-// File:    
-// Author:  
-// Description: 
+// File:    slot_manager.sv
+// Author:  Sean and Claude
+// Description: decides which of the 16 drawings is on screen and when to save or load it. 
+                Handles the next and save buttons, and autosaves the drawing every 3 seconds if it changed. 
+                Without SD card, it switches between 3 SPRAM canvases instead.
 //---------------------------------------------
 */
 
-// Decides which drawing is on screen, and when to save and load it.
+// SD mode (once a card is ready): the SD card stores NUM_SLOTS drawings, and the
+// current one is held in canvas file 0. Slot 1 is loaded first.
+//   - nextBtn:  save the current drawing if it changed, then load the next slot
+//               (16 wraps to 1).
+//   - saveBtn:  save now (if nothing else is running).
+//   - autosave: every AUTOSAVE_MS, save if the drawing changed.
 //
-// SD mode (card ready and the first load done): there are NUM_SLOTS drawings,
-// DRAW01..DRAW16.BMP. Only one is in the FPGA at a time, in canvas file 0
-// (the "working canvas"); the SD card is the real storage.
-//   - nextBtn: save the current slot (if it changed), then load the next one
-//     (16 wraps to 1).
-//   - autosave: every AUTOSAVE_MS, if the drawing changed, save it.
-//   - saveBtn: save now (if nothing else is running).
-//   - The first time the card is ready, slot 1 is loaded.
-// If the card fails in SD mode, drawing goes on, switching is ignored, and
-// the drawing stays "changed": the autosave writes it once the card is back.
-// A load that fails is retried when the card is back, so the canvas never
-// keeps a half-loaded drawing under the wrong slot.
+// Fallback mode (no card since power-up): nextBtn cycles through the 3 on-chip
+// canvases, and nothing is saved.
 //
-// Fallback mode (no card since power-up): the 3 on-chip canvases, cycled with
-// nextBtn as before (no saving).
+// "Changed" (dirty) is set by the `edit` pulse from top.sv and cleared when a
+// save starts or a load finishes.
 //
-// "Changed" (dirty): the brush always paints under the cursor, so the drawing
-// can only change when cursor, color or thickness change (`edit` pulse).
-// After a load the drawing counts as unchanged. (The brush dot it paints
-// where the cursor sits goes into the file only once you edit.)
-// A file that isn't ours (loadBad) is skipped: the canvas keeps the previous
-// drawing, unchanged, so it is never copied over the foreign file unless you
-// draw on it.
+// Card problems:
+//   - Card fails: you can keep drawing but not switch slots. A failed save is
+//     tried again by the autosave, and a failed load is retried, once the card
+//     is back.
+//   - loadBad (the file is not a valid drawing): the canvas keeps the previous
+//     drawing, which only overwrites that file if you draw or press save.
 
 module slot_manager #(
     parameter int CLK_HZ      = 25_175_000,
@@ -45,7 +41,7 @@ module slot_manager #(
     input  logic       saveBtn,     // 1-clk pulse: save now
     input  logic       edit,        // 1-clk pulse: the drawing may have changed
     input  logic       fsReady,     // card ready and files found
-    input  logic       clearBusy,   // canvas_clearer uses the host port: wait
+    input  logic       clearBusy,   // canvas_eraser uses the host port: wait
 
     // sd_saver / sd_loader
     output logic       saveStart,   // 1-clk pulses

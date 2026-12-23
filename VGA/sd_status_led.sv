@@ -1,19 +1,18 @@
 /*
 //---------------------------------------------
-// File:    
-// Author:  
-// Description: 
+// File:    sd_status_led.sv
+// Author:  Sean and Claude
+// Description: shows the status of the SD card on the onboard RGB LED. 
+                Blue means busy, green means ready, and red blinks mean an error,
+                where the number of blinks is the error code.
 //---------------------------------------------
 */
 
-// Shows the SD card status on the onboard RGB LED (one color at a time):
-//   blue        : initializing (no result yet)
-//   green       : card ready
-//   red blinks  : error; the number of blinks = errCode (the failed init stage,
-//                 see sd_controller.sv and fat32_locator.sv), then a long
-//                 pause, repeating.
-// The outputs are plain on/off levels; top.sv feeds them to SB_RGBA_DRV,
-// which the LED pins need (they are current-sink driver pins).
+//   blue       : initializing, or busy saving/loading
+//   green      : ready
+//   red blinks : error, number of blinks = errCode (codes 1-10 are listed in
+//                sd_controller.sv and fat32_locator.sv, 11 is set in top.sv)
+// The outputs are on/off levels; top.sv drives the LED pins with SB_RGBA_DRV.
 
 module sd_status_led #(
     parameter int CLK_HZ       = 25_175_000,
@@ -44,9 +43,8 @@ module sd_status_led #(
         else               tickCnt <= tickCnt + 1'b1;
     end
 
-    // Blink pattern: PAUSE, then errCode x (ON, OFF), then PAUSE again ...
-    // Any change of errCode restarts the pattern at the pause, so the
-    // first group you see always has the full, countable number of blinks.
+    // Blink pattern: PAUSE, then errCode x (ON, OFF), repeating. A new errCode
+    // restarts it at the pause, so the first group always has the full count.
     logic [MS_WIDTH-1:0] phaseMs;     // ms spent in the current phase
     logic                inPause;
     logic                ledOn;       // in an ON part of a blink
