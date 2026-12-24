@@ -2,8 +2,8 @@
 //---------------------------------------------
 // File:    fat32_locator.sv
 // Author:  Sean and Claude
-// Description: finds the 16 drawing files (DRAW01.BMP - DRAW16.BMP) on 
-                FAT32 formatted SD card and stores the address of each file's 
+// Description: finds the 16 drawing files (DRAW01.BMP - DRAW16.BMP) on
+                FAT32 formatted SD card and stores the address of each file's
                 first sector in a table. Only reads from the card,
                 and reports an error if a file is missing
                 or has the wrong size.

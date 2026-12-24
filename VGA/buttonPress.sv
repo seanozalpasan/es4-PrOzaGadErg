@@ -8,19 +8,7 @@
 //---------------------------------------------
 */
 
-// One push button -> a single 1-clock `pressed` pulse per press.
-//
-// Why not just use the button as a clock (always_ff @(negedge button))?
-//   1. Bounce: the contacts chatter for a few ms, so one press would give
-//      several edges and e.g. skip save files.
-//   2. A button "clock" is unrelated to pixclk, so anything it drives can
-//      change in the middle of a pixclk cycle. That signal feeds RAM
-//      addresses, so a glitch could read or write the wrong canvas.
-// So the button is treated like any other input: sampled on pixclk.
-//
-// Pipeline:  raw pin -> 2-FF synchronizer -> debounce -> falling-edge detect
-// The buttons have pull-ups (see pins.pcf), so idle = 1 and pressed = 0.
-// `debounce` lives in rotaryEncoder.sv and already assumes an idle-high input.
+// One push button -> a single 1-clock pressed pulse per press.
 
 module buttonPress #(
     parameter int CLK_HZ      = 25_175_000,
@@ -42,7 +30,7 @@ module buttonPress #(
     logic clean;
     debounce #(.CLKS(DEBOUNCE_CLKS)) db (.clk(clk), .raw(sync[1]), .clean(clean));
 
-    // 3. Pulse on the 1 -> 0 transition (the moment of the press).
+    // 3. Pulse on the 1 to 0 transition (the moment of the press).
     logic clean_prev = 1'b1;
     always_ff @(posedge clk)
         clean_prev <= clean;

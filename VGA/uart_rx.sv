@@ -1,20 +1,16 @@
 /*
 //---------------------------------------------
-// File:    
-// Author:  
-// Description: 
+// File:        uart_rx.sv
+// Author:      Sean, Steven, and Claude
+// Description: 8N1 UART receiver with 16x oversampling
 //---------------------------------------------
 */
 
-// =============================================================================
-// uart_rx.sv : 8N1 UART receiver with 16x oversampling
 // -----------------------------------------------------------------------------
-// Part of the Shake-To-Erase IMU path (BNO085 in UART-RVC mode -> FPGA).
-//
 // Line format (8N1): idle high, 1 start bit (low), 8 data bits LSB first,
 // 1 stop bit (high). No parity.
 //
-// How it works
+// Overview:
 //   1. The raw pin is asynchronous to clk, so it goes through a 2-flop
 //      synchronizer before anything else looks at it.
 //   2. A fractional "baud tick" generator produces OVERSAMPLE (16) ticks per
@@ -38,11 +34,7 @@
 //      Stop bit low   -> framing_err pulses for one clk, the byte is dropped,
 //                        and we wait for the line to return high before
 //                        hunting for a new start bit.
-//
-// Clock tolerance: simulated OK with the sender's baud off by +/-3%
-// (see uart_rx_tb.sv). The iCE40 internal oscillator can drift a few
-// percent, so if framing_err fires a lot on hardware, suspect the clock.
-// =============================================================================
+
 module uart_rx #(
   parameter int CLK_HZ     = 12_000_000,  // frequency of clk, in Hz
   parameter int BAUD       = 115_200,     // bits per second

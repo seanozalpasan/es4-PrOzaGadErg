@@ -1,8 +1,9 @@
 /*
 //---------------------------------------------
-// File:    
-// Author:  
-// Description: 
+// File:    imu_top.sv
+// Author:  Steven, Sean, and Claude
+// Description: The main driver file for the IMU, laying out and connecting
+//              every imu module
 //---------------------------------------------
 */
 
@@ -15,25 +16,6 @@
 //   VIN -> 3V3 (NOT 5V), GND -> GND, P0 -> 3V3, SDA -> imu_rx pin,
 //   RST -> imu_rst_n pin (optional). Everything else unconnected.
 //
-// How to use it in the main design
-//   erase_step  : 1-clk pulse. Each pulse = one erase pass over the canvas
-//                 (shift every pixel down by one and decrement R, G, B by 1).
-//                 Light shaking: 1 pulse per second.
-//                 Hard shaking : about 3 pulses per second.
-//                 With 2 bits per color channel, 3 pulses take a pixel
-//                 from full brightness to black.
-//                 If the erase logic is still busy with the previous pass
-//                 when a pulse arrives, latch it as "pending" (or drop it).
-//   shake_level / shake_active / shake_strength : extra info, use if handy.
-//   imu_alive   : 1 while packets are arriving (one in the last ~100 ms).
-//                 If it is 0, check the wiring. The shake detector is held in
-//                 reset while it is 0, so a disconnected IMU never erases.
-//   accel_*, yaw/pitch/roll : decoded values, for debugging or future
-//                 features. Valid when a packet arrives (the detector reads
-//                 them then); they can be mid-update while the next packet
-//                 comes in (see bno085_rvc_parser.sv).
-//
-// CLK_HZ must match the clk actually connected (12 MHz, 25.175 MHz, ...).
 // All the shake thresholds live in shake_detector.sv.
 // =============================================================================
 module imu_top #(

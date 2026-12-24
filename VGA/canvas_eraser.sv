@@ -76,10 +76,7 @@ module canvas_eraser #(
     endfunction
 
     // ---------------- pseudo-random bits ----------------
-    // 16-bit maximal-length Galois LFSR, stepping every clock. A pixel
-    // samples it when its decision is made; host-port accesses take a
-    // varying number of clocks, so neighboring pixels see unrelated bits and
-    // every pass gets a new pattern.
+    // 16-bit LFSR, stepping every clock. A pixel samples it when its decision is made
     logic [15:0] lfsr = 16'hACE1;
     always_ff @(posedge clk)
         lfsr <= {1'b0, lfsr[15:1]} ^ (lfsr[0] ? 16'hB400 : 16'h0000);

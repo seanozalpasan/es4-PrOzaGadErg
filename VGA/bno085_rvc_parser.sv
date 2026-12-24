@@ -1,13 +1,11 @@
 /*
 //---------------------------------------------
-// File:    
-// Author:  
-// Description: 
+// File:    bno085_rvc_parser.sv
+// Author:  Sean, Steven, and Claude
+// Description: decode BNO085 UART-RVC packets from a byte stream
 //---------------------------------------------
 */
 
-// =============================================================================
-// bno085_rvc_parser.sv : decode BNO085 UART-RVC packets from a byte stream
 // -----------------------------------------------------------------------------
 // In UART-RVC mode the BNO085 sends one 19-byte packet every 10 ms (100 Hz)
 // at 115200 baud. Sending 19 bytes takes about 1.65 ms, so the line is idle
@@ -35,25 +33,7 @@
 //   COLLECT, last byte: checksum good -> update outputs, pulse pkt_valid
 //                       checksum bad  -> pulse chk_err
 //                       either way    -> back to HUNT_AA1
-//
-// Staying in sync
-//   0xAA can also show up inside the data, so the header alone can fool us.
-//   Two things pull the parser back into step:
-//   * The checksum. A packet framed wrongly almost always fails it, and we
-//     go back to hunting for a header.
-//   * The idle gap. If no byte arrives for GAP_US microseconds while we are
-//     partway through a header or packet, we drop what we have and hunt
-//     again. Bytes inside a packet arrive every ~87 us, while packets are
-//     ~8 ms apart, so a gap always means "a new packet starts next". This
-//     also cleans up after a lost byte (byte_err from the UART).
-//
-// The angle and acceleration outputs come straight from the byte buffer the
-// packet is collected into (no second copy: that saved ~48 logic cells on a
-// nearly full iCE40). So they are valid WITH pkt_valid and stay put for the
-// ~8 ms until the next packet's bytes start arriving; during a packet, or
-// after a bad checksum, they can hold a mix of old and new bytes. Read them
-// only on pkt_valid (shake_detector does, within 3 clocks).
-// =============================================================================
+
 module bno085_rvc_parser #(
   parameter int CLK_HZ = 12_000_000,  // frequency of clk, in Hz
   parameter int GAP_US = 500          // idle time that resets the FSM, in us

@@ -1,25 +1,19 @@
 /*
 //---------------------------------------------
-// File:    
-// Author:  
-// Description: 
+// File:    shift_pacer.sv
+// Author:  Steven, Sean, and Claude
+// Description: paces the "drip" (shift-down) steps while the IMU is
+// being shaken. Runs beside shake_detector and only reads its shake_level,
+// so the tuned shake thresholds and fade-step rates are not touched.
 //---------------------------------------------
 */
 
-// Shake-To-Erase: paces the "drip" (shift-down) steps while the IMU is
-// being shaken. Runs beside shake_detector and only reads its shake_level,
-// so the tuned shake thresholds and fade-step rates are not touched.
-//
 //   shake_level 0 (still) : no steps
 //   shake_level 1 (light) : LIGHT_PER_S steps per second
 //   shake_level 2 (hard)  : HARD_PER_S steps per second
 // The first step comes one period after the shaking is detected, like the
 // fade steps. Each step makes canvas_eraser move a random half of the drawn
 // pixels down one row.
-//
-// Timing: a 1 ms tick from a short prescaler, then a small millisecond
-// counter, both compared with constants (a single 23-bit counter compared
-// against a level-dependent period would be a long path at 25 MHz).
 
 module shift_pacer #(
     parameter int CLK_HZ      = 25_175_000,

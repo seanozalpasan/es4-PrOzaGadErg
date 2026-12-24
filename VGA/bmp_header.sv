@@ -21,11 +21,6 @@
 //   bytes  54..309  palette: 64 entries of {Blue, Green, Red, 0}.
 //                   Entry i is the 6-bit color i = RRGGBB, so each pixel byte
 //                   in the file is simply the color shown on screen.
-//
-// The palette is computed, not stored: a 2-bit channel value v maps to
-// v * 85 = 0, 85, 170, 255, and v * 85 is just v repeated 4 times
-// (85 = 0b01010101), so each palette byte is a few wires.
-// Combinational: data follows offset in the same clock.
 
 module bmp_header #(
     parameter int WIDTH  = 240,   // must be a multiple of 4 (no row padding)

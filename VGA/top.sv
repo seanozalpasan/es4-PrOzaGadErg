@@ -1,8 +1,8 @@
 /*
 //---------------------------------------------
 // File:    top.sv
-// Author:  Steven Bagade, Reid Eichberg, Sean Ozalpasan, Winslow Proctor
-// Description:
+// Author:  Steven Bagade, Reid Eichberg, Sean Ozalpasan, Winslow Proctor, and Claude
+// Description: The over-arching driver file for the etch-a-sketch
 //---------------------------------------------
 */
 
@@ -273,7 +273,7 @@ module top (
              || (erDone && erChanged);       // a shaken canvas gets autosaved too
     end
 
-    // ---------------- Shake-To-Erase (BNO085 IMU) ----------------
+    // ---------------- Shake-To-Erase ----------------
     // Shaking garbles the canvas on screen a little more with every step,
     // until it is white (canvas_eraser.sv). Two kinds of step:
     //   fade : eraseStep from imu_top, ~1/s light shake, ~3/s hard. A random

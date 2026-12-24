@@ -1,24 +1,15 @@
 /*
 //---------------------------------------------
-// File:    
-// Author:  
-// Description: 
+// File:    shake_detector.sv
+// Author:  Steven, Sean, and Claude
+// Description: turn IMU acceleration samples into erase requests
 //---------------------------------------------
 */
 
 // =============================================================================
-// shake_detector.sv : turn BNO085 acceleration samples into erase requests
+// shake_detector.sv :
 // -----------------------------------------------------------------------------
 // Runs once per good IMU packet (pkt_valid, 100 Hz).
-//
-// What the rest of the design sees
-//   erase_step     1-clk pulse: do ONE erase pass (shift the canvas down one
-//                  pixel and decrement R, G, B of every pixel by 1).
-//                  Light shaking sends these slowly, hard shaking quickly, so
-//                  the image fades gradually or fast, but never all at once.
-//   shake_level    0 = still, 1 = light shake, 2 = hard shake
-//   shake_active   shake_level != 0
-//   shake_strength 0..255, how hard it is being shaken right now (smoothed)
 //
 // The heuristic, step by step
 //   1. jerk = |dAx| + |dAy| + |dAz|, the change in acceleration since the
