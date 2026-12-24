@@ -2,7 +2,9 @@
 //---------------------------------------------
 // File: canvas.sv
 // Author: Steven, Reid, Winslow, Sean and Claude
-// Description:
+// Description: this is the file that reads/writes from RAM
+//              and iteracts with the SD card. This populates
+//              what is seen on the VGA monitor. 
 //---------------------------------------------
 */
 
