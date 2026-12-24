@@ -1,16 +1,14 @@
 /*
 //---------------------------------------------
-// File:
-// Author:
-// Description:
+// File:        canvas_eraser.sv
+// Author:      Sean and Claude
+// Description: garbles the canvas on screen a little more with every
+// step, until it is white. Works through the canvas host port.
+// Two kinds of pass, each touching a pseudo-random HALF of
+// the drawn (non-white) pixels, with a new random pattern every pass
 //---------------------------------------------
 */
 
-// Shake-To-Erase: garbles the canvas on screen a little more with every
-// step, until it is white. Works through the canvas host port, like
-// canvas_clearer. Two kinds of pass, each touching a pseudo-random HALF of
-// the drawn (non-white) pixels, with a new random pattern every pass:
-//
 // FADE pass (fadeStep, from imu_top: ~1/s light shake, ~3/s hard)
 //   Each chosen pixel gets one step whiter: every 2-bit channel +1, stops at 3.
 //       red 110000 -> 110101 -> 111010 -> 111111 (white)
