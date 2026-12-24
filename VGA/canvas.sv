@@ -1,7 +1,7 @@
 /*
 //---------------------------------------------
 // File: canvas.sv
-// Author: Steven, Reid, Sean, Winslow
+// Author: Steven, Reid, Winslow, Sean and Claude
 // Description:
 //---------------------------------------------
 */
@@ -11,71 +11,20 @@
 // one is shown, and the brush (pen always down) paints into it.
 //
 // ---------------------------------------------------------------- memory ---
-// The iCE40UP5K's block RAM (120 Kbit) can't hold even one 240x180x6-bit
-// canvas (253 Kbit), so the canvases live in the four SPRAM blocks
-// (SB_SPRAM256KA, each 16K words x 16 bits = 1 Mbit total).
-//
-// Packing: 2 grid pixels per 16-bit word, one per BYTE:
-//     word[15:8] = pixel 1 (odd gx)    word[7:0] = pixel 0 (even gx)
-//     (bits [15:14] and [7:6] are unused)
-// SPRAM's MASKWREN writes 4-bit nibbles separately, so a byte-aligned pixel
-// can be written on its own, without a read-modify-write.
-//
 // Size: 120 words per grid row x 180 rows = 21,600 words per file;
 // 3 files = 64,800 words, which fits in 4 x 16,384 = 65,536.
-// Word address = file*21600 + gy*120 + gx/2. Its top 2 bits pick the SPRAM
-// block, and the low 14 bits are the address inside that block.
 //
 // Colors are stored INVERTED (~color), so an all-zero memory shows as white.
-//
-// --------------------------------------------------------------- schedule ---
-// SPRAM has one port: each clock it can read OR write. One word covers
-// 4 screen columns (2 grid pixels x 2 screen pixels each), so the memory
-// works in repeating 4-clock slots, one word per slot:
-//     phase 0: read the word
-//     phase 1: latch it for the display (DATAOUT goes undefined after a
-//              write, so it must be saved first); write pixel 0 if in brush
-//     phase 2: host port (SD card save/load), otherwise idle
-//     phase 3: write pixel 1 if in brush
-// The memory side therefore runs MEM_AHEAD = 2 columns ahead of the pixel
-// being displayed, so the latched word is ready exactly when it is needed.
-// The brush test (2-clock pipeline) runs BRUSH_AHEAD = 4 columns ahead, so
-// its answer for a pixel arrives in that pixel's write phase.
-// New strokes appear on screen from the next frame (16 ms), since a word is
-// read before it is written.
-//
-// The active file only changes at the start of a frame, so one frame never
-// shows the top of one file and the bottom of another.
-//
-// -------------------------------------------------------------- host port ---
-// Lets the SD card logic read or write one grid pixel of ANY file, using the
-// free phase 2 (one access per 4 clocks, far faster than the SD card needs).
-//   hostReq (1 clk) with hostWe, hostFile, hostX/hostY (grid), hostWdata
-//   -> some clocks later hostAck (1 clk); for a read, hostRdata is valid with it.
-// hostWdata / hostRdata are DISPLAYED colors (RRGGBB); the inversion for
-// storage happens in here. One request at a time: new hostReq pulses are
-// ignored until the hostAck. Requests wait while the clear sweep runs.
-// A read issued in phase 2 shows on DATAOUT during phase 3; phase 3 may be a
-// brush write, after which DATAOUT is undefined, so it is captured at the
-// end of phase 3 (like the display word at the end of phase 1).
-//
-// ------------------------------------------------------------ clear sweep ---
-// SPRAM is NOT loaded by the bitstream: at power-up it holds random data
-// (the "noise" seen in step 2). So after rst, a sweep writes 0 (= white,
-// since colors are stored inverted) to every word. All four blocks are
-// written in parallel at the same address, so the sweep takes 16,384 clocks
-// (~0.65 ms at 25 MHz), over before the monitor has even synced. While it
-// runs, the sweep owns the SPRAM port and the canvas shows white.
 
 module canvas (
     input  logic       clk,
     input  logic       rst,              // active high, synchronous: clear all 3 files
-    input  logic [1:0] file,             // selected save file 0..2 (from top)
+    input  logic [1:0] file,             // selected save file 0-2 (from top)
     input  logic [9:0] row,              // screen row (raw VGA counter)
     input  logic [9:0] col,              // screen col (raw VGA counter)
     input  logic [5:0] color,            // brush color (RRGGBB)
     input  logic [9:0] cursorX, cursorY, // brush center on the 240x180 grid
-    input  logic [2:0] thiccness,        // brush radius - 1 (radius 1..8)
+    input  logic [2:0] thiccness,        // brush radius - 1 (radius 1-8)
     input  logic       penDown,          // 0 = brush doesn't paint (e.g. while loading)
     output logic [5:0] rgbc,             // color of the canvas pixel at (row, col)
 

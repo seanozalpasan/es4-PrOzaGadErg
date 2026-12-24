@@ -1,8 +1,9 @@
 /*
 //---------------------------------------------
-// File:
-// Author:
-// Description:
+// File:    pattern_gen.sv
+// Author:  Everyone
+// Description: determines the color of every pixel on the screen
+// by dividing the screen into subregions and reconnecting them.
 //---------------------------------------------
 */
 
@@ -81,17 +82,6 @@ module pattern_gen (
     logic [5:0] rgbcCur;   // canvas color, with the cursor marker on top
     assign rgbcCur = (editMode && curHit) ? (curWhite ? 6'b111111 : 6'b000000) : rgbc;
 
-    // ------------------------------------------------------------------
-    // Timing: one register stage between the HUD and the final mux.
-    // The HUD colors (rgbl, rgbr, rgbh) are combinational from row/col, and
-    // the slowest of them plus the region mux below plus the RGB register in
-    // top.sv came to ~40 ns: about one whole 39.7 ns pixel clock, so builds
-    // only met 25.175 MHz with lucky placement. So each source's color and
-    // the region choice are registered here, and the mux works on those
-    // registers. Every color goes through the same stage, so they stay lined
-    // up with each other; rgb is now one clock later than (row, col), and
-    // top.sv delays HSYNC/VSYNC by the same extra clock.
-    // ------------------------------------------------------------------
     always_comb begin
         // What region are we in
         if (valid) begin

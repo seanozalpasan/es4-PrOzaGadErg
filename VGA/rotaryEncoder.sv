@@ -1,6 +1,6 @@
 /*
 //---------------------------------------------
-// File: rotaryEncoder.sv 
+// File: rotaryEncoder.sv
 // Author:  Reid
 // Description: defines the debounce and rotaryEncoder module.
 //              First, the rotary knobs are synchronized to the FPGA
@@ -10,20 +10,6 @@
 //              the direction while watching for illegal jumps.
 //---------------------------------------------
 */
-
-// EC11 rotary encoder -> 6-bit color index for the HUD picker.
-//
-// Pipeline:  raw pin -> 2-FF synchronizer -> debounce -> quadrature decode
-//            -> 8-bit up/down counter -> color = counter >> SHIFT (6 bits, wraps)
-//
-// SHIFT = 2 : one click of the knob = one full A/B cycle = 4 transitions
-//             (the common EC11 "20 detents / 20 pulses" part).
-// SHIFT = 1 : use this if your EC11 gives 2 transitions per click
-//             ("15 detents / 30 pulses" part). If one click moves the
-//             highlight by the wrong amount, change this.
-//
-// If turning clockwise moves the highlight the wrong way, swap the A and B
-// wires (or the two pins in the .pcf).
 
 module debounce #(
     parameter int CLKS = 50_000          // ~2 ms at 25 MHz: input must hold this long
